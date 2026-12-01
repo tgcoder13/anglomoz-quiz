@@ -1,0 +1,678 @@
+/* Occupant Portal */
+(function () {
+const TK = 'anglomoz_occ_token';
+const app = $('#app');
+const nav = $('#nav');
+let me = null;
+let quizState = null; // active quiz session
+let timerHandle = null;
+
+const call = (m, u, b) => api(m, u, b, TK).catch(e => {
+  if (e.status === 401) { logout(e.data && e.data.code === 'ACCOUNT_REMOVED' ? 'removed' : true); }
+  throw e;
+});
+
+function logout(expired) {
+  const wasIn = !!Store.get(TK);
+  Store.del(TK);
+  me = null;
+  stopQuiz();
+  if (expired === 'removed' && wasIn) modal(`<div style="text-align:center"><div style="font-size:2.4rem">🚫</div><h3>Account removed</h3><p class="muted">Your account has been removed by the hall admin, so you have been logged out. If you think this is a mistake, please contact your hall admin.</p><button class="btn primary" data-close>OK</button></div>`);
+  else if (expired && wasIn) toast('Your session expired. Please log in again.', 'error');
+  navigate('#/occupant');
+}
+// If an admin deletes this account, log out promptly (checked every 30s and whenever the tab regains focus)
+const checkAccount = () => { if (me && Store.get(TK) && !document.hidden) call('GET', '/api/occupant/me').catch(() => {}); };
+setInterval(checkAccount, 30000);
+window.addEventListener('focus', checkAccount);
+
+const audienceLabel = a => a === 'both' ? 'Both halls' : `${a} only`;
+const audienceTag = a => a === 'both'
+  ? `<span class="hall-tag both">⚔ Both halls</span>`
+  : `<span class="hall-tag ${esc(a)}">🔒 ${esc(a)} only</span>`;
+
+function renderNav() {
+  if (!me) { nav.innerHTML = `<a class="btn ghost sm" href="#/">Home</a><a class="btn sm" href="#/admin">Admin</a>`; return; }
+  nav.innerHTML = `
+    <a class="btn ghost sm" href="#/occupant/dashboard">My Home</a>
+    <span class="hide-sm">${hallTag(me.hall)}</span>
+    <button class="btn sm" id="logoutBtn">Log out</button>`;
+  $('#logoutBtn').onclick = async () => {
+    if (quizState) {
+      const strict = quizState.quiz.strictMode;
+      const ok = await confirmBox('Leave quiz?', strict ? 'Logging out now will <b>submit your quiz immediately</b> with the answers you have so far.' : 'Your timer keeps running even after you log out.', { okText: 'Log out', danger: true });
+      if (!ok) return;
+      if (strict) await leaveQuiz('logged_out', true);
+    }
+    logout();
+  };
+}
+
+/* ---------------------------- AUTH ---------------------------- */
+function renderAuth(mode = 'login') {
+  stopQuiz();
+  renderNav();
+  app.innerHTML = `
+  <div class="auth-wrap">
+    <aside class="auth-side">
+      <div class="logos">
+        <img src="/img/angola-emblem.png" alt="Angola Hall">
+        <img class="flag" src="/img/mozambique.jpg" alt="Mozambique Hall">
+      </div>
+      <div>
+        <h2 style="font-size:1.8rem">Welcome to <span class="gold">AngloMoz</span></h2>
+        <p class="muted hide-sm" style="max-width:380px;margin:0 auto">Sign up with your matric number to compete in the AngloMoz Quiz Competition and win points for your hall.</p>
+      </div>
+    </aside>
+    <section class="auth-main">
+      <div class="auth-box">
+        <div class="tabs">
+          <button data-mode="login" class="${mode === 'login' ? 'active' : ''}">Log in</button>
+          <button data-mode="signup" class="${mode === 'signup' ? 'active' : ''}">Sign up</button>
+        </div>
+        <div id="authErr"></div>
+        ${mode === 'login' ? `
+        <form id="loginForm" autocomplete="on">
+          <h2>Log in</h2>
+          <p class="muted">Use your matric number and password.</p>
+          <div class="field"><label>Matric / Reg. number</label><input name="matricNo" required placeholder="e.g. CSC/2021/001" autocomplete="username"></div>
+          <div class="field"><label>Password</label><input name="password" type="password" required autocomplete="current-password"></div>
+          <button class="btn primary block lg" type="submit">Log in</button>
+          <p class="muted small center" style="margin-top:14px">New here? <a href="#" data-switch="signup">Create an account</a> · Forgot your password? Ask your hall admin to reset it.</p>
+        </form>` : `
+        <form id="signupForm" autocomplete="on">
+          <h2>Create your account</h2>
+          <p class="muted">Takes less than a minute. Your hall decides which quizzes you can see.</p>
+          <div class="field"><label>Full name *</label><input name="fullName" required placeholder="Surname, First name" autocomplete="name"></div>
+          <div class="field"><label>Matric / Reg. number *</label><input name="matricNo" required placeholder="e.g. CSC/2021/001" autocomplete="username"></div>
+          <div class="field">
+            <label>Hall of residence *</label>
+            <div class="hall-picker">
+              <label class="hall-option"><input type="radio" name="hall" value="Angola" required><img src="/img/angola.jpg" alt=""><b>Angola</b></label>
+              <label class="hall-option"><input type="radio" name="hall" value="Mozambique"><img src="/img/mozambique.jpg" alt="" style="object-fit:cover"><b>Mozambique</b></label>
+            </div>
+          </div>
+          <div class="grid g2" style="gap:12px">
+            <div class="field" style="margin:0"><label>Room / Block *</label><input name="room" required placeholder="e.g. Block C, Rm 112"></div>
+            <div class="field" style="margin:0"><label>Phone</label><input name="phone" type="tel" placeholder="080..." autocomplete="tel"></div>
+          </div>
+          <div class="grid g2" style="gap:12px;margin-top:14px">
+            <div class="field" style="margin:0"><label>Department</label><input name="department" placeholder="e.g. Law"></div>
+            <div class="field" style="margin:0"><label>Email</label><input name="email" type="email" placeholder="optional" autocomplete="email"></div>
+          </div>
+          <div class="grid g2" style="gap:12px;margin-top:14px">
+            <div class="field" style="margin:0"><label>Password *</label><input name="password" type="password" minlength="6" required autocomplete="new-password"></div>
+            <div class="field" style="margin:0"><label>Confirm password *</label><input name="password2" type="password" minlength="6" required autocomplete="new-password"></div>
+          </div>
+          <button class="btn primary block lg" type="submit" style="margin-top:18px">Create account</button>
+          <p class="muted small center" style="margin-top:14px">Already registered? <a href="#" data-switch="login">Log in</a></p>
+        </form>`}
+      </div>
+    </section>
+  </div>`;
+
+  $$('.tabs button').forEach(b => b.onclick = () => renderAuth(b.dataset.mode));
+  $$('[data-switch]').forEach(a => a.onclick = e => { e.preventDefault(); renderAuth(a.dataset.switch); });
+  $$('.hall-option input').forEach(r => r.onchange = () => {
+    $$('.hall-option').forEach(l => l.className = 'hall-option');
+    r.closest('.hall-option').classList.add('sel-' + r.value);
+  });
+  const showErr = m => { $('#authErr').innerHTML = m ? `<div class="error-box">${esc(m)}</div>` : ''; };
+
+  const lf = $('#loginForm');
+  if (lf) lf.onsubmit = async e => {
+    e.preventDefault(); showErr('');
+    const btn = lf.querySelector('button[type=submit]'); setBusy(btn, true, 'Logging in…');
+    try {
+      const d = await api('POST', '/api/occupant/login', Object.fromEntries(new FormData(lf)));
+      Store.set(TK, d.token); me = d.occupant;
+      toast(`Welcome back, ${me.fullName.split(' ')[0]}!`, 'success');
+      navigate('#/occupant/dashboard');
+    } catch (err) { showErr(err.message); setBusy(btn, false); }
+  };
+  const sf = $('#signupForm');
+  if (sf) sf.onsubmit = async e => {
+    e.preventDefault(); showErr('');
+    const data = Object.fromEntries(new FormData(sf));
+    if (!data.hall) return showErr('Please select your hall.');
+    if (data.password !== data.password2) return showErr('Passwords do not match.');
+    const btn = sf.querySelector('button[type=submit]'); setBusy(btn, true, 'Creating account…');
+    try {
+      const d = await api('POST', '/api/occupant/signup', data);
+      Store.set(TK, d.token); me = d.occupant;
+      toast('Account created. Welcome to AngloMoz!', 'success');
+      navigate('#/occupant/dashboard');
+    } catch (err) { showErr(err.message); setBusy(btn, false); }
+  };
+}
+
+/* -------------------------- DASHBOARD (home screen) -------------------------- */
+async function renderDashboard() {
+  stopQuiz();
+  renderNav();
+  app.innerHTML = `<div class="container" style="padding-bottom:50px">
+    <div class="welcome ${esc(me.hall)}">
+      <img src="${HALL_LOGO[me.hall]}" alt="" style="${me.hall === 'Mozambique' ? 'object-fit:cover' : ''}">
+      <div style="flex:1;min-width:0">
+        <div class="muted small">Welcome back,</div>
+        <h2 style="font-size:1.6rem;margin:2px 0 6px">${esc(me.fullName)}</h2>
+        <div class="row small muted">${hallTag(me.hall)} <span>${esc(me.matricNo)}</span> <span>· ${esc(me.room)}</span></div>
+      </div>
+      <div class="my-stats" id="myStats"></div>
+    </div>
+    <div class="dash-grid">
+      <section>
+        <div class="spread" style="margin-bottom:14px"><h2 style="margin:0">My Quizzes</h2>
+          <div class="row"><span class="muted small" id="qcount"></span><button class="btn sm" id="refreshBtn">↻ Refresh</button></div></div>
+        <div id="quizList"><div class="loading"><span class="spinner"></span></div></div>
+      </section>
+      <aside>
+        <div class="card" id="standingsCard"><div class="loading"><span class="spinner"></span></div></div>
+        <div class="card" style="margin-top:16px" id="lbCard"><div class="loading"><span class="spinner"></span></div></div>
+      </aside>
+    </div>
+  </div>`;
+  $('#refreshBtn').onclick = renderDashboard;
+  loadQuizList();
+  loadHomeBoards();
+}
+
+async function loadQuizList() {
+  try {
+    const { quizzes, serverNow } = await call('GET', '/api/occupant/quizzes');
+    if (!$('#quizList')) return;
+    $('#qcount').textContent = `${quizzes.length} quiz${quizzes.length === 1 ? '' : 'zes'}`;
+    if (!quizzes.length) {
+      $('#quizList').innerHTML = `<div class="card empty"><div class="big">📚</div><h3>No quizzes yet</h3><p>Quizzes for <b>${esc(me.hall)} Hall</b> will appear here when the organisers publish them.</p></div>`;
+      return;
+    }
+    $('#quizList').innerHTML = `<div class="grid g2">${quizzes.map(q => quizCard(q, serverNow)).join('')}</div>`;
+    $$('[data-start]').forEach(b => b.onclick = () => startQuizPrompt(quizzes.find(q => q.id === b.dataset.start)));
+    $$('[data-result]').forEach(b => b.onclick = () => Router.go(`#/occupant/result/${b.dataset.result}`));
+    $$('[data-lb]').forEach(b => b.onclick = () => Router.go(`#/occupant/leaderboard/${b.dataset.lb}`));
+  } catch (e) {
+    if ($('#quizList')) $('#quizList').innerHTML = `<div class="card error-box">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadHomeBoards() {
+  let d;
+  try { d = await call('GET', '/api/occupant/home'); } catch (e) { if ($('#lbCard')) $('#lbCard').innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  if (!$('#lbCard')) return;
+  // My stats in welcome card
+  $('#myStats').innerHTML = d.myRank ? `
+      <div><b>#${d.myRank.rank}</b><span>in ${esc(me.hall)}</span></div>
+      <div><b>${d.myRank.score}</b><span>points</span></div>
+      <div><b>${d.myRank.quizzes}</b><span>quiz${d.myRank.quizzes === 1 ? '' : 'zes'}</span></div>`
+    : `<div><b>—</b><span>No score yet</span></div>`;
+  // Hall standings
+  const [A, M] = d.standings; const sum = (A.points + M.points) || 1;
+  $('#standingsCard').innerHTML = `
+    <h3 style="margin-bottom:12px">⚔ Hall Standings</h3>
+    <div class="spread small" style="margin-bottom:6px"><span>${hallTag('Angola')}</span><b style="color:#ff4d6d;font-size:1.2rem">${A.points}</b></div>
+    <div class="spread small" style="margin-bottom:10px"><span>${hallTag('Mozambique')}</span><b style="color:#2fd3a5;font-size:1.2rem">${M.points}</b></div>
+    <div class="bar"><div class="a" style="width:${A.points / sum * 100}%"></div><div class="m" style="width:${M.points / sum * 100}%"></div></div>
+    <div class="spread dim small" style="margin-top:8px"><span>avg ${A.average}%</span><span>avg ${M.average}%</span></div>`;
+  // Leaderboard card with tabs
+  const tabs = [{ id: 'hall', title: `🏆 ${me.hall} ranking` }].concat(d.boards.map(b => ({ id: b.id, title: b.title })));
+  $('#lbCard').innerHTML = `
+    <div class="spread" style="margin-bottom:10px"><h3 style="margin:0">Leaderboard</h3></div>
+    <select id="lbSelect" style="margin-bottom:12px">${tabs.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select>
+    <div id="lbBody"></div>`;
+  const showHall = () => {
+    const rows = d.hallRanking;
+    $('#lbBody').innerHTML = rows.length ? `<p class="dim small" style="margin-bottom:8px">Total points of ${esc(me.hall)} occupants across all quizzes.</p>${miniBoard(rows.map(r => ({ ...r, extra: `${r.quizzes} quiz${r.quizzes === 1 ? '' : 'zes'}` })))}`
+      : `<div class="empty small" style="padding:20px">No scores yet. Be the first on the board!</div>`;
+  };
+  const showQuiz = async id => {
+    $('#lbBody').innerHTML = `<div class="loading" style="padding:20px"><span class="spinner"></span></div>`;
+    try {
+      const lb = await call('GET', `/api/occupant/leaderboard/${id}`);
+      if (!$('#lbBody')) return;
+      $('#lbBody').innerHTML = (lb.rows.length ? miniBoard(lb.rows.map(r => ({ ...r, extra: fmtDuration(r.timeTakenSec) }))) : `<div class="empty small" style="padding:20px">No submissions yet.</div>`)
+        + `<div style="margin-top:10px"><a class="btn ghost sm block" href="#/occupant/leaderboard/${id}">View full leaderboard →</a></div>`;
+    } catch (e) { $('#lbBody').innerHTML = `<div class="error-box">${esc(e.message)}</div>`; }
+  };
+  $('#lbSelect').onchange = e => e.target.value === 'hall' ? showHall() : showQuiz(e.target.value);
+  showHall();
+}
+
+function miniBoard(rows) {
+  const top = rows.slice(0, 10);
+  const mine = rows.find(r => r.me);
+  if (mine && !top.includes(mine)) top.push(mine);
+  return `<div class="mini-board">${top.map(r => `
+    <div class="mb-row ${r.me ? 'me' : ''}">
+      <span class="mb-rank">${r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : r.rank}</span>
+      <span class="mb-name">${esc(r.name)}${r.me ? ' <span class="badge done" style="font-size:.65rem">You</span>' : ''}<small>${r.hall && r.hall !== me.hall ? hallTag(r.hall) + ' ' : ''}${esc(r.extra || '')}</small></span>
+      <b class="mb-score">${r.score}<span class="dim">/${r.total}</span></b>
+    </div>`).join('')}</div>`;
+}
+
+function quizCard(q, now) {
+  const a = q.attempt;
+  let status = q.status, action = '', info = '';
+  if (a && a.submitted) {
+    status = 'done';
+    info = `<div><span class="score">${a.score}</span><span class="muted"> / ${a.total} points</span></div>
+      ${a.submitReason === 'left_page' ? `<div class="small" style="color:#ff9aab">Auto-submitted: you left the quiz page</div>` : ''}
+      <div class="small ${q.correctionsAvailable ? '' : 'dim'}">${q.correctionsAvailable ? '✅ Corrections available' : q.answerMode === 'hidden' ? 'Corrections not released' : '⏳ Corrections after the quiz closes'}</div>`;
+    action = `<button class="btn primary sm" data-result="${a.id}">📝 Score &amp; corrections</button>`;
+  } else if (a && !a.submitted) {
+    info = `<div class="gold small">⏳ In progress, ${Math.max(0, Math.ceil((a.endsAt - now) / 60000))} min left</div>`;
+    action = `<button class="btn primary sm" data-start="${q.id}">Resume quiz</button>`;
+  } else if (q.status === 'open') {
+    action = `<button class="btn primary sm" data-start="${q.id}">Start quiz</button>`;
+    if (q.endAt) info = `<div class="small muted">Closes ${relTime(q.endAt, now)}</div>`;
+  } else if (q.status === 'upcoming') {
+    info = `<div class="small" style="color:#7bb8f0">Opens ${relTime(q.startAt, now)} · ${fmtDate(q.startAt)}</div>`;
+    action = `<button class="btn sm" disabled>Not open yet</button>`;
+  } else {
+    info = `<div class="small muted">You didn't take this quiz.</div>`;
+  }
+  if (q.showLeaderboard && (q.status === 'closed' || (a && a.submitted))) action += `<button class="btn ghost sm" data-lb="${q.id}">🏆 Leaderboard</button>`;
+  const badge = status === 'done' ? `<span class="badge done">✓ Taken</span>` : statusBadge(status);
+  return `<div class="card quiz-card">
+    <div class="spread">${badge}<span class="row" style="gap:6px">${audienceTag(q.audience)}</span></div>
+    <h3 style="margin:4px 0 0">${esc(q.title)}</h3>
+    ${q.description ? `<p class="muted small" style="margin:0">${esc(q.description)}</p>` : ''}
+    <div class="meta"><span>⏱ ${q.timeLimit} min</span><span>❓ ${q.questionCount} questions</span><span>⭐ ${q.totalPoints} pts</span>${q.strictMode ? '<span title="Leaving the page submits the quiz">🔒 Strict</span>' : ''}</div>
+    ${info}
+    <div class="actions">${action}</div>
+  </div>`;
+}
+
+async function startQuizPrompt(q) {
+  if (!q.attempt) {
+    const ok = await confirmBox(`Start "${q.title}"?`,
+      `You'll have <b>${q.timeLimit} minutes</b> for <b>${q.questionCount} questions</b>.<br><br>
+       • You can take this quiz <b>only once</b>.<br>
+       ${q.strictMode ? `• <b style="color:#ff9aab">Do not leave this page.</b> Switching tabs or apps, minimising, refreshing or closing the page <b>submits your quiz immediately</b>.<br>
+       • Copying, highlighting and right-click are disabled.<br>` : '• The timer keeps running if you leave the page.<br>'}
+       • Answers save automatically and are submitted when time runs out.<br><br>
+       Close other apps and turn off notifications before you start.`, { okText: 'I understand, start' });
+    if (!ok) return;
+  }
+  Router.go(`#/occupant/quiz/${q.id}`);
+}
+
+/* ---------------------------- EXAM MODE (anti-cheat) ---------------------------- */
+let lastCopyWarn = 0;
+function blockEvent(e) {
+  if (!quizState) return;
+  e.preventDefault();
+  if (Date.now() - lastCopyWarn > 2500) { lastCopyWarn = Date.now(); toast('Copying, highlighting and right-click are disabled during the quiz.', 'error'); }
+}
+function blockKeys(e) {
+  if (!quizState) return;
+  const k = (e.key || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && ['a', 'c', 'x', 'v', 'p', 's', 'u', 'f'].includes(k)) return blockEvent(e);
+  if (k === 'f12' || k === 'printscreen' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c'].includes(k))) return blockEvent(e);
+}
+let blurTimer = null;
+function onVisibility() {
+  if (!quizState || quizState.submitting) return;
+  if (document.visibilityState === 'hidden') leaveQuiz('tab_hidden');
+}
+function onBlur() {
+  if (!quizState || quizState.submitting || !quizState.quiz.strictMode) return;
+  clearTimeout(blurTimer);
+  blurTimer = setTimeout(() => { if (quizState && !document.hasFocus()) leaveQuiz('window_blur'); }, 1200);
+}
+function onFocus() { clearTimeout(blurTimer); }
+function onPageHide() { if (quizState && !quizState.submitting) leaveQuiz('page_closed', true); }
+
+function enableExamMode() {
+  document.body.classList.add('exam-mode');
+  ['copy', 'cut', 'paste', 'contextmenu', 'selectstart', 'dragstart'].forEach(ev => document.addEventListener(ev, blockEvent, true));
+  document.addEventListener('keydown', blockKeys, true);
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('pagehide', onPageHide);
+  if (!quizState.quiz.strictMode) window.onbeforeunload = e => { e.preventDefault(); e.returnValue = ''; };
+}
+function disableExamMode() {
+  document.body.classList.remove('exam-mode');
+  ['copy', 'cut', 'paste', 'contextmenu', 'selectstart', 'dragstart'].forEach(ev => document.removeEventListener(ev, blockEvent, true));
+  document.removeEventListener('keydown', blockKeys, true);
+  document.removeEventListener('visibilitychange', onVisibility);
+  window.removeEventListener('blur', onBlur);
+  window.removeEventListener('focus', onFocus);
+  window.removeEventListener('pagehide', onPageHide);
+  window.onbeforeunload = null;
+  clearTimeout(blurTimer);
+  try { window.getSelection().removeAllRanges(); } catch {}
+}
+
+// The occupant left the quiz page. Strict mode: submit immediately. Otherwise just record it.
+async function leaveQuiz(reason, silent) {
+  const st = quizState;
+  if (!st || st.submitting) return;
+  const token = Store.get(TK);
+  const send = () => fetch(`/api/occupant/attempts/${st.attemptId}/leave`, {
+    method: 'POST', keepalive: true, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token || '' },
+    body: JSON.stringify({ reason, _token: token }),
+  });
+  if (!st.quiz.strictMode) {
+    st.switches = (st.switches || 0) + 1;
+    send().catch(() => {});
+    setTimeout(() => toast(`You left the quiz page (${st.switches}×). This has been recorded.`, 'error', 4500), 300);
+    return;
+  }
+  st.submitting = true;
+  const id = st.attemptId;
+  try { await send(); } catch {
+    // network hiccup: try again in the background via sendBeacon
+    try { navigator.sendBeacon(`/api/occupant/attempts/${id}/leave`, new Blob([JSON.stringify({ reason, _token: token })], { type: 'text/plain' })); } catch {}
+  }
+  stopQuiz();
+  if (silent) return;
+  $('.modal-bg')?.remove();
+  const m = modal(`<div class="center">
+      <div style="font-size:2.6rem">🚫</div>
+      <h3>Your quiz has been submitted</h3>
+      <p class="muted">You left the quiz page, so your quiz was submitted automatically with the answers you had chosen.</p>
+      <button class="btn primary" id="seeRes">See my score</button></div>`);
+  $('#seeRes').onclick = () => { m.close(); Router.go(`#/occupant/result/${id}`); };
+}
+
+/* ---------------------------- QUIZ ---------------------------- */
+function stopQuiz() {
+  if (timerHandle) clearInterval(timerHandle);
+  timerHandle = null;
+  quizState = null;
+  disableExamMode();
+}
+
+async function renderQuiz(quizId) {
+  stopQuiz();
+  renderNav();
+  app.innerHTML = `<div class="loading"><span class="spinner"></span> Preparing your quiz…</div>`;
+  let d;
+  try { d = await call('POST', `/api/occupant/quizzes/${quizId}/start`); }
+  catch (e) {
+    if (e.data && e.data.attemptId) { toast(e.message, 'error'); Router.go(`#/occupant/result/${e.data.attemptId}`); return; }
+    app.innerHTML = `<div class="container" style="padding:40px 0"><div class="card empty"><div class="big">⚠️</div><h3>${esc(e.message)}</h3><a class="btn" href="#/occupant/dashboard">Back to my home</a></div></div>`;
+    return;
+  }
+  quizState = {
+    attemptId: d.attemptId, quiz: d.quiz, questions: d.questions, answers: { ...d.answers },
+    endsAt: d.endsAt, offset: d.serverNow - Date.now(), idx: 0, saving: Promise.resolve(), pending: 0, submitting: false,
+  };
+  const firstUnanswered = d.questions.findIndex(q => quizState.answers[q.id] === undefined);
+  quizState.idx = firstUnanswered >= 0 ? firstUnanswered : 0;
+
+  app.innerHTML = `
+    <div class="quiz-top"><div class="container">
+      <div class="spread">
+        <div style="min-width:0"><div class="dim small">Now taking ${d.quiz.strictMode ? '· <span style="color:#ff9aab">🔒 Strict: don\'t leave this page</span>' : ''}</div><b style="font-size:1.05rem">${esc(d.quiz.title)}</b></div>
+        <div class="row"><span class="save-state" id="saveState">All answers saved</span><span class="timer" id="timer">--:--</span></div>
+      </div>
+      <div class="progress"><div id="prog" style="width:0"></div></div>
+    </div></div>
+    <div class="container quiz-layout">
+      <div id="qArea"></div>
+      <aside>
+        <div class="card tight">
+          <div class="spread" style="margin-bottom:10px"><b>Questions</b><span class="muted small" id="ansCount"></span></div>
+          <div class="qnav" id="qnav"></div>
+          <button class="btn primary block" id="submitBtn" style="margin-top:16px">Submit quiz</button>
+          <p class="hint center">Answers save automatically</p>
+        </div>
+      </aside>
+    </div>`;
+  $('#submitBtn').onclick = () => submitQuiz(false);
+  enableExamMode();
+  renderQuestion();
+  tick();
+  timerHandle = setInterval(tick, 250);
+}
+
+function tick() {
+  if (!quizState) return;
+  const left = quizState.endsAt - (Date.now() + quizState.offset);
+  const el = $('#timer');
+  if (!el) return;
+  const s = Math.max(0, Math.ceil(left / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  el.textContent = (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(sec).padStart(2, '0');
+  el.className = 'timer' + (s <= 30 ? ' danger' : s <= 120 ? ' warn' : '');
+  if (left <= 0 && !quizState.submitting) submitQuiz(true);
+}
+
+function renderQuestion() {
+  const st = quizState;
+  const q = st.questions[st.idx];
+  const total = st.questions.length;
+  const chosen = st.answers[q.id];
+  $('#qArea').innerHTML = `
+    <div class="card question-card">
+      <div class="spread"><span class="qnum">Question ${st.idx + 1} of ${total}</span><span class="dim small">${q.points} pt${q.points > 1 ? 's' : ''}</span></div>
+      <div class="qtext">${esc(q.text)}</div>
+      <div id="opts">${q.options.map((o, i) => `
+        <div class="option ${chosen === i ? 'selected' : ''}" data-i="${i}" role="button" tabindex="0">
+          <span class="letter">${letter(i)}</span><span>${esc(o)}</span>
+        </div>`).join('')}
+      </div>
+      <div class="spread" style="margin-top:18px">
+        <button class="btn" id="prevBtn" ${st.idx === 0 ? 'disabled' : ''}>← Previous</button>
+        ${chosen !== undefined ? `<button class="btn ghost sm" id="clearBtn">Clear answer</button>` : '<span></span>'}
+        ${st.idx < total - 1 ? `<button class="btn primary" id="nextBtn">Next →</button>` : `<button class="btn green" id="finishBtn">Finish &amp; submit</button>`}
+      </div>
+      <p class="hint" style="margin-top:12px">Tip: press keys A–${letter(q.options.length - 1)} to choose, ← / → to move.</p>
+    </div>`;
+  $$('#opts .option').forEach(el => {
+    el.onclick = () => choose(+el.dataset.i);
+    el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(+el.dataset.i); } };
+  });
+  $('#prevBtn').onclick = () => go(st.idx - 1);
+  if ($('#nextBtn')) $('#nextBtn').onclick = () => go(st.idx + 1);
+  if ($('#finishBtn')) $('#finishBtn').onclick = () => submitQuiz(false);
+  if ($('#clearBtn')) $('#clearBtn').onclick = () => choose(null);
+  renderNavGrid();
+}
+
+function renderNavGrid() {
+  const st = quizState;
+  const answered = st.questions.filter(q => st.answers[q.id] !== undefined).length;
+  $('#ansCount').textContent = `${answered}/${st.questions.length} answered`;
+  $('#prog').style.width = (answered / st.questions.length * 100) + '%';
+  $('#qnav').innerHTML = st.questions.map((q, i) =>
+    `<button class="${st.answers[q.id] !== undefined ? 'answered' : ''} ${i === st.idx ? 'current' : ''}" data-i="${i}">${i + 1}</button>`).join('');
+  $$('#qnav button').forEach(b => b.onclick = () => go(+b.dataset.i));
+}
+
+function go(i) {
+  if (!quizState || i < 0 || i >= quizState.questions.length) return;
+  quizState.idx = i;
+  renderQuestion();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function choose(i) {
+  const st = quizState;
+  if (!st || st.submitting) return;
+  const q = st.questions[st.idx];
+  if (i === null) delete st.answers[q.id]; else st.answers[q.id] = i;
+  renderQuestion();
+  st.pending++;
+  updateSaveState();
+  st.saving = st.saving.then(() => saveAnswer(q.id, i, 0)).finally(() => { st.pending--; updateSaveState(); });
+}
+
+async function saveAnswer(questionId, optionIndex, tries) {
+  if (!quizState) return;
+  try {
+    await call('PUT', `/api/occupant/attempts/${quizState.attemptId}/answer`, { questionId, optionIndex });
+  } catch (e) {
+    if (e.status === 403 || e.status === 409) { if (quizState && !quizState.submitting) submitQuiz(true); return; }
+    if (tries < 4) { await new Promise(r => setTimeout(r, 800 * (tries + 1))); return saveAnswer(questionId, optionIndex, tries + 1); }
+    toast('Could not save your last answer. Check your connection.', 'error');
+    quizState && (quizState.unsaved = true);
+  }
+}
+function updateSaveState() {
+  const el = $('#saveState');
+  if (!el || !quizState) return;
+  el.textContent = quizState.pending ? 'Saving…' : quizState.unsaved ? '⚠ Some answers not saved' : '✓ All answers saved';
+}
+
+async function submitQuiz(auto) {
+  const st = quizState;
+  if (!st || st.submitting) return;
+  if (!auto) {
+    const unanswered = st.questions.filter(q => st.answers[q.id] === undefined).length;
+    const ok = await confirmBox('Submit quiz?', unanswered
+      ? `You still have <b>${unanswered} unanswered question${unanswered > 1 ? 's' : ''}</b>. You can't change your answers after you submit.`
+      : `You've answered every question. You can't change your answers after you submit.`, { okText: 'Submit now' });
+    if (!ok || !quizState || st.submitting) return;
+  }
+  st.submitting = true;
+  if (timerHandle) clearInterval(timerHandle);
+  app.insertAdjacentHTML('beforeend', `<div class="modal-bg" id="submitting"><div class="modal center"><div class="spinner" style="width:40px;height:40px;border-width:4px;margin:10px auto 16px"></div><h3>${auto ? "Time's up! Submitting…" : 'Submitting your answers…'}</h3></div></div>`);
+  try {
+    await st.saving;
+    let tries = 0;
+    while (true) {
+      try { await call('POST', `/api/occupant/attempts/${st.attemptId}/submit`, { auto: !!auto }); break; }
+      catch (e) { if (e.network && tries++ < 5) { await new Promise(r => setTimeout(r, 1500)); continue; } throw e; }
+    }
+    const id = st.attemptId;
+    stopQuiz();
+    $('#submitting')?.remove();
+    Router.go(`#/occupant/result/${id}`);
+  } catch (e) {
+    $('#submitting')?.remove();
+    st.submitting = false;
+    toast(e.message + ' Your answers are saved and will be submitted automatically when time runs out.', 'error', 6000);
+  }
+}
+
+/* --------------------------- RESULT: score & corrections --------------------------- */
+const REASONS = {
+  left_page: '🚫 Submitted automatically because you left the quiz page.',
+  time_up: '⏰ Submitted automatically when time ran out.',
+  quiz_closed: '🔒 Submitted automatically when the admin closed the quiz.',
+};
+async function renderResult(attemptId) {
+  stopQuiz();
+  renderNav();
+  app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+  let r;
+  try { r = await call('GET', `/api/occupant/attempts/${attemptId}/result`); }
+  catch (e) { app.innerHTML = `<div class="container" style="padding:40px 0"><div class="card empty"><h3>${esc(e.message)}</h3><a class="btn" href="#/occupant/dashboard">Back to my home</a></div></div>`; return; }
+  const pct = r.total ? Math.round(r.score / r.total * 100) : 0;
+  const msg = pct >= 80 ? 'Outstanding! 🔥' : pct >= 60 ? 'Great job! 👏' : pct >= 40 ? 'Good effort! 💪' : 'Keep pushing! 📚';
+  const wrong = r.answered - r.correct;
+  const skipped = r.questionCount - r.answered;
+  let corrections;
+  if (r.review) {
+    corrections = `<div class="spread" style="margin:30px 0 14px"><h2 style="margin:0">📝 Corrections</h2>
+        <div class="row small"><span class="badge open">✓ ${r.correct} correct</span><span class="badge draft">✗ ${Math.max(0, wrong)} wrong</span><span class="badge closed">${skipped} skipped</span></div></div>
+      ${r.review.map((q, n) => `<div class="card question-card review-card ${q.chosen === q.answer ? 'ok' : q.chosen === null ? 'skip' : 'bad'}" style="margin-bottom:14px">
+        <div class="spread"><span class="qnum">Question ${n + 1}</span>
+          <span class="badge ${q.chosen === q.answer ? 'open' : q.chosen === null ? 'closed' : 'draft'}">${q.chosen === q.answer ? `✓ +${q.points} pt${q.points > 1 ? 's' : ''}` : q.chosen === null ? 'Not answered' : '✗ Wrong'}</span></div>
+        <div class="qtext" style="font-size:1.05rem">${esc(q.text)}</div>
+        ${q.options.map((o, i) => `<div class="option ${i === q.answer ? 'correct' : i === q.chosen ? 'wrong' : ''}" style="cursor:default">
+          <span class="letter">${letter(i)}</span><span>${esc(o)}</span>
+          <span class="dim small" style="margin-left:auto">${i === q.answer ? 'Correct answer' : ''}${i === q.chosen && i !== q.answer ? 'Your answer' : ''}${i === q.chosen && i === q.answer ? ' · Your answer' : ''}</span></div>`).join('')}
+        ${q.explanation ? `<div class="explain">💡 ${esc(q.explanation)}</div>` : ''}
+      </div>`).join('')}`;
+  } else {
+    const when = r.quiz.answerMode === 'after_close'
+      ? (r.quiz.endAt ? `Corrections will be released when the quiz closes (<b>${fmtDate(r.quiz.endAt)}</b>). Come back then to see the right answers.` : 'Corrections will be released when the admin closes this quiz. Come back later to see the right answers.')
+      : 'The admin has chosen not to release corrections for this quiz.';
+    corrections = `<div class="card center" style="margin-top:20px;padding:28px"><div style="font-size:2rem">⏳</div><h3>Corrections not available yet</h3><p class="muted" style="margin:0">${when}</p></div>`;
+  }
+  app.innerHTML = `<div class="container" style="max-width:860px;padding:26px 0 60px">
+    <a href="#/occupant/dashboard" class="muted small">← Back to my home</a>
+    <div class="card result-hero" style="margin-top:10px">
+      <div class="muted small">${esc(r.quiz.title)}</div>
+      <h2 style="margin:6px 0 20px">${msg}</h2>
+      <div class="ring" style="--p:${pct}"><div><b>${r.score}</b><span class="muted small">of ${r.total} pts</span></div></div>
+      <div class="grid g4" style="max-width:640px;margin:0 auto">
+        <div><div class="rs">${pct}%</div><div class="muted small">Score</div></div>
+        <div><div class="rs">${r.correct}/${r.questionCount}</div><div class="muted small">Correct</div></div>
+        <div><div class="rs">${fmtDuration(r.timeTakenSec)}</div><div class="muted small">Time taken</div></div>
+        <div><div class="rs">${r.rank ? '#' + r.rank : '—'}</div><div class="muted small">${r.rank ? `Rank of ${r.participants}` : 'Rank hidden'}</div></div>
+      </div>
+      ${REASONS[r.submitReason] ? `<p class="small" style="margin-top:16px;color:${r.submitReason === 'left_page' ? '#ff9aab' : 'var(--muted)'}">${REASONS[r.submitReason]}</p>` : ''}
+      <div class="row" style="justify-content:center;margin-top:22px">
+        <a class="btn" href="#/occupant/dashboard">← My home</a>
+        ${r.quiz.showLeaderboard ? `<a class="btn primary" href="#/occupant/leaderboard/${r.quiz.id}">🏆 Leaderboard</a>` : ''}
+      </div>
+    </div>
+    ${corrections}
+  </div>`;
+}
+
+/* ------------------------- LEADERBOARD (full page) ------------------------- */
+async function renderLeaderboard(quizId) {
+  stopQuiz();
+  renderNav();
+  app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+  let d;
+  try { d = await call('GET', `/api/occupant/leaderboard/${quizId}`); }
+  catch (e) { app.innerHTML = `<div class="container" style="padding:40px 0"><div class="card empty"><h3>${esc(e.message)}</h3><a class="btn" href="#/occupant/dashboard">Back</a></div></div>`; return; }
+  const [A, M] = d.halls;
+  const sum = A.points + M.points || 1;
+  const both = d.quiz.audience === 'both';
+  app.innerHTML = `<div class="container" style="max-width:960px;padding:26px 0 60px">
+    <a href="#/occupant/dashboard" class="muted small">← Back to my home</a>
+    <h1 style="margin:8px 0 4px">🏆 Leaderboard</h1>
+    <div class="row muted">${esc(d.quiz.title)} ${audienceTag(d.quiz.audience)}</div>
+    ${both ? `<div class="score-board" style="margin:20px 0">
+      <div class="hall-score Angola"><img src="/img/angola.jpg" alt=""><div><div class="muted small">ANGOLA</div><div class="pts">${A.points}</div><div class="dim small">${A.participants} took part · avg ${A.average}%</div></div></div>
+      <div class="mid">VS</div>
+      <div class="hall-score Mozambique"><img src="/img/mozambique.jpg" alt="" style="object-fit:cover"><div><div class="muted small">MOZAMBIQUE</div><div class="pts">${M.points}</div><div class="dim small">${M.participants} took part · avg ${M.average}%</div></div></div>
+    </div>
+    <div class="bar" style="margin-bottom:24px"><div class="a" style="width:${A.points / sum * 100}%"></div><div class="m" style="width:${M.points / sum * 100}%"></div></div>` : '<div style="height:18px"></div>'}
+    ${d.rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>Name</th><th>Hall</th><th>Score</th><th>Time</th></tr></thead>
+      <tbody>${d.rows.map(r => `<tr class="${r.me ? 'me' : ''}">
+        <td><b>${r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : r.rank}</b></td>
+        <td>${esc(r.name)} ${r.me ? '<span class="badge done">You</span>' : ''}</td>
+        <td>${hallTag(r.hall)}</td><td><b>${r.score}</b><span class="dim">/${r.total}</span></td><td>${fmtDuration(r.timeTakenSec)}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="card empty">No submissions yet.</div>`}
+  </div>`;
+}
+
+/* ---------------------------- ROUTER ---------------------------- */
+function navigate(h) { if (Router.current === h) route(); else Router.go(h); }
+async function route() {
+  const parts = Router.current.replace(/^#\/?/, '').split('/'); // ['occupant', page, id]
+  const page = parts[1], id = parts[2];
+  if (!me) {
+    if (!Store.get(TK)) return renderAuth(page === 'signup' ? 'signup' : 'login');
+    try { me = (await call('GET', '/api/occupant/me')).occupant; } catch { return; }
+  }
+  if (page === 'quiz' && id) return renderQuiz(id);
+  if (page === 'result' && id) return renderResult(id);
+  if (page === 'leaderboard' && id) return renderLeaderboard(id);
+  return renderDashboard();
+}
+// Asked by the main router before leaving the current view
+function leaveGuard(target) {
+  if (quizState && !quizState.submitting && !String(target).startsWith('#/occupant/quiz/')) {
+    if (quizState.quiz.strictMode) {
+      return { title: 'Leave and submit?', message: 'Leaving the quiz page will <b>submit your quiz now</b> with the answers you have chosen so far.', okText: 'Submit & leave', danger: true, onConfirm: () => { leaveQuiz('navigated', true); } };
+    }
+    return { title: 'Leave this quiz?', message: 'Your timer keeps running. You can come back and resume while time remains.', okText: 'Leave' };
+  }
+  return null;
+}
+document.addEventListener('keydown', e => {
+  if (!quizState || quizState.submitting || document.querySelector('.modal-bg')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+  const q = quizState.questions[quizState.idx];
+  const k = e.key.toUpperCase();
+  if (k.length === 1 && k >= 'A' && k <= 'Z') { const i = k.charCodeAt(0) - 65; if (i < q.options.length) choose(i); }
+  else if (e.key === 'ArrowRight') go(quizState.idx + 1);
+  else if (e.key === 'ArrowLeft') go(quizState.idx - 1);
+});
+
+window.OccupantPortal = { route, leaveGuard, unmount: stopQuiz, title: 'Occupant Portal' };
+})();
