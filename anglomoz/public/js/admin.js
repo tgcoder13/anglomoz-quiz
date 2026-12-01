@@ -1,0 +1,1024 @@
+/* Admin Portal */
+(function () {
+const TK = 'anglomoz_admin_token';
+const app = $('#app');
+const nav = $('#nav');
+let admin = null;
+let editor = null; // quiz being edited
+let dirty = false;
+const isSuper = () => admin && admin.hall === 'all';
+const scopeLabel = h => h === 'all' ? 'Super admin (both halls)' : `${h} Hall admin`;
+const audienceTag = a => a === 'both' ? `<span class="hall-tag both">⚔ Both halls</span>` : `<span class="hall-tag ${esc(a)}">🔒 ${esc(a)} only</span>`;
+const ANSWER_MODE_LABEL = { immediate: 'Right after submitting', after_close: 'After the quiz closes', hidden: 'Never (hidden)' };
+const otherHallName = () => isSuper() ? 'the other hall' : (admin.hall === 'Angola' ? 'Mozambique' : 'Angola');
+let pendingQuestions = null; // questions picked on the Suggestions page for a new quiz
+const REASON_LABEL = { submitted: 'Submitted', time_up: 'Time up (auto)', left_page: 'Left page (auto)', quiz_closed: 'Quiz closed (auto)' };
+
+const call = (m, u, b) => api(m, u, b, TK).catch(e => { if (e.status === 401) logout(true); throw e; });
+
+function logout(expired) {
+  Store.del(TK);
+  admin = null;
+  if (expired) toast('Session expired. Please log in again.', 'error');
+  navigate('#/admin');
+}
+
+/* ---------------------------- LOGIN ---------------------------- */
+function renderLogin() {
+  nav.innerHTML = `<a class="btn ghost sm" href="#/">Home</a><a class="btn sm" href="#/occupant">Occupant Portal</a>`;
+  app.innerHTML = `
+  <div class="auth-wrap">
+    <aside class="auth-side">
+      <div class="logos"><img src="/img/angola-emblem.png" alt=""><img class="flag" src="/img/mozambique.jpg" alt=""></div>
+      <div><h2 style="font-size:1.8rem">Admin <span class="gold">Portal</span></h2>
+      <p class="muted hide-sm" style="max-width:380px;margin:0 auto">Upload and schedule quizzes, track live submissions, and announce the winning hall.</p></div>
+    </aside>
+    <section class="auth-main"><div class="auth-box">
+      <div id="err"></div>
+      <form id="lf">
+        <h2>Admin login</h2><p class="muted">Only quiz organisers can log in here.</p>
+        <div class="field"><label>Username</label><input name="username" required autocomplete="username"></div>
+        <div class="field"><label>Password</label><input name="password" type="password" required autocomplete="current-password"></div>
+        <button class="btn primary block lg">Log in</button>
+      </form>
+    </div></section>
+  </div>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); setBusy(btn, true, 'Logging in…');
+    try {
+      const d = await api('POST', '/api/admin/login', Object.fromEntries(new FormData(e.target)));
+      Store.set(TK, d.token); admin = d.admin;
+      navigate('#/admin/dashboard');
+    } catch (err) { $('#err').innerHTML = `<div class="error-box">${esc(err.message)}</div>`; setBusy(btn, false); }
+  };
+}
+
+/* ---------------------------- SHELL ---------------------------- */
+function shell(active, content) {
+  nav.innerHTML = `<span class="muted small hide-sm">Signed in as <b style="color:var(--text)">${esc(admin.username)}</b> · ${admin.hall === 'all' ? '<span class="gold">Super admin</span>' : hallTag(admin.hall)}</span><button class="btn sm" id="lo">Log out</button>`;
+  $('#lo').onclick = () => logout();
+  const link = (h, ico, label) => `<a href="#/admin/${h}" class="${active === h ? 'active' : ''}">${ico} ${label}</a>`;
+  app.innerHTML = `<div class="admin-layout">
+    <nav class="sidebar">
+      ${link('dashboard', '📊', 'Dashboard')}
+      ${link('quizzes', '📚', 'Quizzes')}
+      ${link('new', '⬆️', 'Upload Quiz')}
+      ${link('suggestions', '💡', 'Suggestions <span class="nav-badge" id="sugBadge" hidden></span>')}
+      ${link('occupants', '👥', 'Occupants')}
+      <div class="sep"></div>
+      ${link('settings', '⚙️', 'Settings')}
+      <a href="#/">🌐 View site</a>
+    </nav>
+    <section class="admin-main" id="main">${content || '<div class="loading"><span class="spinner"></span></div>'}</section>
+  </div>`;
+  call('GET', '/api/admin/suggestions?count=1').then(d => { const b = $('#sugBadge'); if (b && d.fresh) { b.textContent = d.fresh; b.hidden = false; } }).catch(() => {});
+  return $('#main');
+}
+
+/* -------------------------- DASHBOARD -------------------------- */
+async function renderDashboard() {
+  const main = shell('dashboard');
+  try {
+    const s = await call('GET', '/api/admin/stats');
+    const [SA, SM] = s.standings;
+    const ssum = (SA.points + SM.points) || 1;
+    main.innerHTML = `
+      <div class="spread" style="margin-bottom:20px"><div><h1>Dashboard</h1><p class="muted" style="margin:0">${isSuper() ? 'Overview of the whole AngloMoz competition' : `You manage <b>${esc(admin.hall)} Hall</b> quizzes and occupants only`}</p></div>
+        <a class="btn primary" href="#/admin/new">⬆️ Upload new quiz</a></div>
+      ${s.suggestions ? `<a class="sug-banner" href="#/admin/suggestions"><span style="font-size:1.6rem">💡</span><div><b>${s.suggestions} new question suggestion${s.suggestions > 1 ? 's' : ''}</b><div class="muted small">${isSuper() ? 'The halls have shared questions.' : `${otherHallName()} Hall shared questions you can add to your own quizzes.`}</div></div><span class="btn sm primary" style="margin-left:auto">Review →</span></a>` : ''}
+      <div class="grid g4">
+        <div class="card stat"><div class="v">${s.occupants}</div><div class="l">${isSuper() ? 'Registered occupants' : esc(admin.hall) + ' occupants'}</div></div>
+        <div class="card stat"><div class="v">${s.quizzes}</div><div class="l">Quizzes (${s.openQuizzes} live now)</div></div>
+        <div class="card stat"><div class="v gold">${s.submissions}</div><div class="l">Submissions</div></div>
+        <div class="card stat"><div class="v" style="color:#7bb8f0">${s.inProgress}</div><div class="l">Attempts in progress</div></div>
+      </div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card">
+          <h3>⚔ Hall standings</h3>
+          <div class="spread" style="margin:14px 0 8px">${hallTag('Angola')} <b>${SA.points} pts <span class="dim small">· avg ${SA.average}%</span></b></div>
+          <div class="spread" style="margin-bottom:12px">${hallTag('Mozambique')} <b>${SM.points} pts <span class="dim small">· avg ${SM.average}%</span></b></div>
+          <div class="bar"><div class="a" style="width:${SA.points / ssum * 100}%"></div><div class="m" style="width:${SM.points / ssum * 100}%"></div></div>
+          <div class="spread dim small" style="margin-top:12px">${s.byHall.map(h => `<span>${esc(h.hall)}: ${h.count} registered</span>`).join('')}</div>
+        </div>
+        <div class="card">
+          <h3>Recent submissions</h3>
+          ${s.recent.length ? s.recent.map(r => `<div class="spread small" style="padding:8px 0;border-top:1px solid var(--border)">
+            <div>${esc(r.name)} ${hallTag(r.hall)}<div class="dim">${esc(r.quiz)}${r.submitReason === 'left_page' ? ' · <span style="color:#ff6b81">left page</span>' : ''}</div></div>
+            <div style="text-align:right"><b class="gold">${r.score}/${r.total}</b><div class="dim">${relTime(r.submittedAt)}</div></div></div>`).join('')
+          : `<p class="muted small">No submissions yet.</p>`}
+        </div>
+      </div>`;
+  } catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; }
+}
+
+/* --------------------------- QUIZZES --------------------------- */
+async function renderQuizzes() {
+  const main = shell('quizzes');
+  try {
+    const { quizzes } = await call('GET', '/api/admin/quizzes');
+    main.innerHTML = `
+      <div class="spread" style="margin-bottom:20px"><div><h1>Quizzes</h1><p class="muted" style="margin:0">${isSuper() ? 'All quizzes for both halls' : `Quizzes for ${esc(admin.hall)} Hall`}. Create, schedule, publish and track them.</p></div>
+        <a class="btn primary" href="#/admin/new">⬆️ Upload new quiz</a></div>
+      ${quizzes.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Quiz</th><th>Audience</th><th>Status</th><th>Questions</th><th>Schedule</th><th>Corrections</th><th>Submissions</th><th>Published</th><th></th></tr></thead>
+        <tbody>${quizzes.map(q => `<tr>
+          <td><b>${esc(q.title)}</b><div class="dim small">${q.timeLimit} min${q.strictMode ? ' · 🔒 strict' : ''} · by ${esc(q.createdBy || '—')}</div></td>
+          <td>${audienceTag(q.audience)}</td>
+          <td>${statusBadge(q.status)}</td>
+          <td>${q.questionCount} <span class="dim">(${q.totalPoints} pts)</span></td>
+          <td class="small">${q.startAt ? 'From ' + fmtDate(q.startAt) : 'Opens on publish'}<br><span class="dim">${q.endAt ? 'Until ' + fmtDate(q.endAt) : 'No end date'}</span></td>
+          <td class="small">${ANSWER_MODE_LABEL[q.answerMode] || '—'}${q.answerMode === 'after_close' ? (q.status === 'closed' ? ' <span class="badge open">released</span>' : '') : ''}</td>
+          <td><b>${q.submissions}</b>${q.inProgress ? ` <span class="dim small">+${q.inProgress} live</span>` : ''}</td>
+          <td><label class="check"><input type="checkbox" data-pub="${q.id}" ${q.published ? 'checked' : ''}> ${q.published ? 'Yes' : 'No'}</label></td>
+          <td><div class="row" style="flex-wrap:nowrap">
+            <a class="btn sm" href="#/admin/results/${q.id}">Results</a>
+            <a class="btn sm" href="#/admin/edit/${q.id}">Edit</a>
+            ${q.status === 'open' ? `<button class="btn danger sm" data-close="${q.id}" data-title="${esc(q.title)}" title="End the quiz now">Close now</button>` : ''}
+            <button class="icon-btn" title="Duplicate" data-dup="${q.id}">⧉</button>
+            <button class="icon-btn" title="Delete" data-del="${q.id}" data-title="${esc(q.title)}">🗑</button>
+          </div></td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card empty"><div class="big">📚</div><h3>No quizzes yet</h3><p>Upload your first quiz to get the competition started.</p><a class="btn primary" href="#/admin/new">Upload a quiz</a></div>`}`;
+    $$('[data-pub]').forEach(cb => cb.onchange = async () => {
+      try { await call('PATCH', `/api/admin/quizzes/${cb.dataset.pub}/publish`, { published: cb.checked }); toast(cb.checked ? 'Quiz published. Occupants can see it now.' : 'Quiz unpublished.', 'success'); renderQuizzes(); }
+      catch (e) { toast(e.message, 'error'); cb.checked = !cb.checked; }
+    });
+    $$('[data-close]').forEach(b => b.onclick = async () => {
+      if (!(await confirmBox('Close quiz now?', `"${esc(b.dataset.title)}" will end immediately. Anyone still taking it will be submitted automatically, and corrections set to "after the quiz closes" will be released.`, { okText: 'Close now', danger: true }))) return;
+      try { await call('POST', `/api/admin/quizzes/${b.dataset.close}/close`); toast('Quiz closed.', 'success'); renderQuizzes(); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+    $$('[data-dup]').forEach(b => b.onclick = async () => {
+      try { const d = await call('POST', `/api/admin/quizzes/${b.dataset.dup}/duplicate`); toast('Quiz duplicated as a draft.', 'success'); Router.go(`#/admin/edit/${d.quiz.id}`); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+    $$('[data-del]').forEach(b => b.onclick = async () => {
+      if (!(await confirmBox('Delete quiz?', `"${esc(b.dataset.title)}" and <b>all its submissions</b> will be permanently deleted.`, { okText: 'Delete', danger: true }))) return;
+      try { await call('DELETE', `/api/admin/quizzes/${b.dataset.del}`); toast('Quiz deleted.', 'success'); renderQuizzes(); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+  } catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; }
+}
+
+/* ---------------------------- EDITOR ---------------------------- */
+function blankQuestion() { return { text: '', options: ['', '', '', ''], answer: null, points: 1, explanation: '' }; }
+
+async function renderEditor(id) {
+  const main = shell(id ? 'quizzes' : 'new');
+  let attempts = 0;
+  if (id) {
+    try { const d = await call('GET', `/api/admin/quizzes/${id}`); editor = JSON.parse(JSON.stringify(d.quiz)); attempts = d.attempts; }
+    catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  } else {
+    editor = { title: '', description: '', timeLimit: 15, startAt: null, endAt: null, audience: isSuper() ? 'both' : admin.hall, answerMode: 'after_close', strictMode: true, shuffleQuestions: true, showLeaderboard: true, shareQuestions: true, published: false, questions: [] };
+  }
+  dirty = false;
+  engResult = null;
+  if (!id && pendingQuestions) { editor.questions = pendingQuestions; pendingQuestions = null; dirty = true; }
+  main.innerHTML = `
+    <div class="spread" style="margin-bottom:20px">
+      <div><h1>${id ? 'Edit quiz' : 'Upload a new quiz'}</h1><p class="muted" style="margin:0">${id ? esc(editor.title) : 'Add questions by hand, upload a CSV, or paste them from a document.'}</p></div>
+      <div class="row">
+        <button class="btn" id="saveDraft">💾 Save ${editor.published ? '' : 'as draft'}</button>
+        ${editor.published ? `<button class="btn ghost" id="unpub">Unpublish</button>` : `<button class="btn primary" id="savePub">🚀 Save &amp; publish</button>`}
+      </div>
+    </div>
+    ${attempts ? `<div class="error-box" style="background:rgba(252,209,22,.08);border-color:rgba(252,209,22,.3);color:var(--gold)">⚠ ${attempts} occupant(s) have already attempted this quiz. If you change a correct answer, submitted scores are recalculated automatically. Avoid deleting questions while the quiz is live.</div>` : ''}
+    <div class="grid" style="grid-template-columns:minmax(0,1fr) 340px;align-items:start" id="edGrid" lang="en-GB" spellcheck="true">
+      <div>
+        <div class="card" style="margin-bottom:16px">
+          <h3>Quiz details</h3>
+          <div class="field" style="margin-top:12px"><label>Title *</label><input id="f_title" value="${esc(editor.title)}" placeholder="e.g. Round 1 — General Knowledge"></div>
+          <div class="field"><label>Description / instructions</label><textarea id="f_desc" rows="2" placeholder="Shown to occupants before they start">${esc(editor.description)}</textarea></div>
+          <div class="grid g3" style="gap:12px">
+            <div class="field" style="margin:0"><label>Time limit (minutes) *</label><input id="f_time" type="number" min="1" max="600" value="${editor.timeLimit}"></div>
+            <div class="field" style="margin:0"><label>Opens at</label><input id="f_start" type="datetime-local" value="${toLocalInput(editor.startAt)}"><div class="hint">Leave empty to open once published</div></div>
+            <div class="field" style="margin:0"><label>Closes at</label><input id="f_end" type="datetime-local" value="${toLocalInput(editor.endAt)}"><div class="hint">Leave empty for no deadline</div></div>
+          </div>
+          <div class="grid g2" style="gap:12px;margin-top:14px">
+            <div class="field" style="margin:0"><label>Who can see this quiz? *</label>
+              ${isSuper() ? `<select id="f_aud">
+                <option value="both" ${editor.audience === 'both' ? 'selected' : ''}>⚔ Both halls (Angola &amp; Mozambique)</option>
+                <option value="Angola" ${editor.audience === 'Angola' ? 'selected' : ''}>🔒 Angola Hall only</option>
+                <option value="Mozambique" ${editor.audience === 'Mozambique' ? 'selected' : ''}>🔒 Mozambique Hall only</option>
+              </select>` : `<input value="🔒 ${esc(admin.hall)} Hall only" disabled>`}
+              <div class="hint">Occupants of other halls can't see hall-only quizzes at all.</div></div>
+            <div class="field" style="margin:0"><label>Release corrections</label>
+              <select id="f_mode">
+                <option value="after_close" ${editor.answerMode === 'after_close' ? 'selected' : ''}>After the quiz closes (recommended)</option>
+                <option value="immediate" ${editor.answerMode === 'immediate' ? 'selected' : ''}>Right after each person submits</option>
+                <option value="hidden" ${editor.answerMode === 'hidden' ? 'selected' : ''}>Never (only show score)</option>
+              </select>
+              <div class="hint">Scores are always shown right away. "After close" stops early finishers sharing answers.</div></div>
+          </div>
+          <div class="row" style="margin-top:16px;gap:22px">
+            <label class="check"><input type="checkbox" id="f_strict" ${editor.strictMode ? 'checked' : ''}> 🔒 Strict mode: auto-submit if they leave the page; no copying</label>
+            <label class="check"><input type="checkbox" id="f_shuffle" ${editor.shuffleQuestions ? 'checked' : ''}> Shuffle question order</label>
+            <label class="check"><input type="checkbox" id="f_lb" ${editor.showLeaderboard ? 'checked' : ''}> Show leaderboard &amp; count towards hall standings</label>
+            <label class="check" id="shareWrap" ${editor.audience === 'both' ? 'hidden' : ''}><input type="checkbox" id="f_share" ${editor.shareQuestions !== false ? 'checked' : ''}> 💡 Share these questions with ${esc(otherHallName())}${isSuper() ? '' : ' Hall'} as suggestions</label>
+          </div>
+          <div class="hint" id="shareHint" ${editor.audience === 'both' ? 'hidden' : ''}>Shared questions (with answers) show up on the other hall admin's <b>Suggestions</b> page so they can reuse them. Untick to keep this quiz private.</div>
+        </div>
+        <div class="spread" style="margin-bottom:12px"><h3 style="margin:0">Questions <span class="muted" id="qcount"></span></h3>
+          <div class="row"><button class="btn sm danger" id="clearAll">Clear all</button><button class="btn sm primary" id="addQ">+ Add question</button></div></div>
+        <div id="qList"></div>
+        <button class="btn block" id="addQ2" style="border-style:dashed">+ Add another question</button>
+      </div>
+      <aside style="position:sticky;top:90px">
+        <div class="card" style="margin-top:16px" id="engCard">
+          <h3>✍️ English check</h3>
+          <p class="muted small" id="engStatus">Checks spelling, grammar and punctuation in the title, questions, options and explanations. It also runs automatically when you save.</p>
+          <button class="btn block" id="engBtn">✍️ Check English</button>
+        </div>
+        <div class="card">
+          <h3>⬆️ Bulk upload questions</h3>
+          <p class="muted small">Import many questions at once.</p>
+          <div class="drop" id="drop"><div style="font-size:1.8rem">📄</div><b>Drop a CSV file here</b><div class="small">or click to choose a file</div></div>
+          <input type="file" id="file" accept=".csv,.txt,text/csv,text/plain" class="hidden">
+          <div class="row" style="margin-top:10px">
+            <button class="btn sm block" id="pasteBtn" style="flex:1">📋 Paste questions as text</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn sm block" id="sugBtn" style="flex:1">💡 Add from ${esc(otherHallName())}${isSuper() ? '' : "'s"} suggestions</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn ghost sm" id="tplBtn" style="flex:1">⬇ CSV template</button>
+            <button class="btn ghost sm" id="fmtBtn" style="flex:1">ℹ Formats</button>
+          </div>
+        </div>
+        <div class="card tight" style="margin-top:14px">
+          <div class="spread small"><span class="muted">Questions</span><b id="sumQ">0</b></div>
+          <div class="spread small" style="margin-top:6px"><span class="muted">Total points</span><b id="sumP">0</b></div>
+          <div class="spread small" style="margin-top:6px"><span class="muted">Missing answers</span><b id="sumM">0</b></div>
+        </div>
+      </aside>
+    </div>`;
+  if (window.innerWidth < 1100) $('#edGrid').style.gridTemplateColumns = '1fr';
+
+  const bindDetail = (sel, key, fn = v => v) => $(sel).addEventListener('input', e => { editor[key] = fn(e.target.type === 'checkbox' ? e.target.checked : e.target.value); dirty = true; });
+  bindDetail('#f_title', 'title'); bindDetail('#f_desc', 'description'); bindDetail('#f_time', 'timeLimit', v => parseInt(v, 10) || 1);
+  bindDetail('#f_start', 'startAt', v => v ? new Date(v).toISOString() : null);
+  bindDetail('#f_end', 'endAt', v => v ? new Date(v).toISOString() : null);
+  if ($('#f_aud')) $('#f_aud').addEventListener('change', e => { editor.audience = e.target.value; dirty = true; $('#shareWrap').hidden = $('#shareHint').hidden = editor.audience === 'both'; });
+  $('#f_share').addEventListener('change', e => { editor.shareQuestions = e.target.checked; dirty = true; });
+  $('#sugBtn').onclick = openSuggestionsModal;
+  $('#engBtn').onclick = async () => {
+    const btn = $('#engBtn'); setBusy(btn, true, 'Checking…');
+    try { const d = await runEnglishCheck(); if (d.issues.length) showEnglishReview(d); else toast('No English mistakes found ✅', 'success'); }
+    catch (e) { toast(e.message, 'error'); }
+    setBusy(btn, false);
+  };
+  $('#f_mode').addEventListener('change', e => { editor.answerMode = e.target.value; dirty = true; });
+  ['#f_strict:strictMode', '#f_shuffle:shuffleQuestions', '#f_lb:showLeaderboard'].forEach(s => { const [sel, key] = s.split(':'); $(sel).addEventListener('change', e => { editor[key] = e.target.checked; dirty = true; }); });
+
+  const add = () => { editor.questions.push(blankQuestion()); dirty = true; renderQuestions(); setTimeout(() => { const all = $$('.q-editor textarea'); all[all.length - 1]?.focus(); }, 0); };
+  $('#addQ').onclick = add; $('#addQ2').onclick = add;
+  $('#clearAll').onclick = async () => { if (editor.questions.length && await confirmBox('Remove all questions?', 'This clears every question from the editor (nothing is saved until you click Save).', { danger: true, okText: 'Clear all' })) { editor.questions = []; dirty = true; renderQuestions(); } };
+  $('#saveDraft').onclick = () => saveQuiz(id, editor.published);
+  if ($('#savePub')) $('#savePub').onclick = () => saveQuiz(id, true);
+  if ($('#unpub')) $('#unpub').onclick = () => saveQuiz(id, false);
+
+  // Bulk upload
+  const drop = $('#drop'), file = $('#file');
+  drop.onclick = () => file.click();
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); };
+  file.onchange = () => { if (file.files[0]) readFile(file.files[0]); file.value = ''; };
+  $('#pasteBtn').onclick = pasteDialog;
+  $('#tplBtn').onclick = () => downloadFile('anglomoz-quiz-template.csv', toCSV([
+    ['question', 'option_a', 'option_b', 'option_c', 'option_d', 'answer', 'points', 'explanation'],
+    ['What is the capital of Angola?', 'Luanda', 'Maputo', 'Huambo', 'Benguela', 'A', '1', 'Luanda is the capital and largest city of Angola.'],
+    ['What is the capital of Mozambique?', 'Beira', 'Nampula', 'Maputo', 'Luanda', 'C', '1', 'Maputo is the capital of Mozambique.'],
+    ['In what year was the University of Ife founded?', '1960', '1962', '1970', '1975', 'B', '2', 'The University of Ife was founded in 1962.'],
+  ]));
+  $('#fmtBtn').onclick = formatHelp;
+  renderQuestions();
+}
+
+function renderQuestions() {
+  const list = $('#qList');
+  if (!list) return;
+  const qs = editor.questions;
+  $('#qcount').textContent = `(${qs.length})`;
+  $('#sumQ').textContent = qs.length;
+  $('#sumP').textContent = qs.reduce((s, q) => s + (parseInt(q.points, 10) || 1), 0);
+  const missing = qs.filter(q => q.answer === null || q.answer === undefined || q.answer < 0 || q.answer >= q.options.length).length;
+  $('#sumM').textContent = missing; $('#sumM').style.color = missing ? '#ff6b81' : '';
+  if (!qs.length) {
+    list.innerHTML = `<div class="card empty" style="margin-bottom:14px"><div class="big">❓</div><h3>No questions yet</h3><p>Click <b>+ Add question</b>, drop a CSV file, or paste your questions as text.</p></div>`;
+    return;
+  }
+  list.innerHTML = qs.map((q, i) => `
+    <div class="q-editor" data-q="${i}">
+      <div class="head">
+        <span class="qn">Q${i + 1}${q.origin ? ` <span class="origin-tag" title="Added from ${esc(q.origin.title)}">💡 from ${esc(q.origin.hall)}</span>` : ''}</span>
+        <div class="row" style="gap:4px">
+          <label class="small muted" style="margin:0 6px 0 0;display:flex;align-items:center;gap:6px">Points <input type="number" min="1" max="100" value="${q.points || 1}" data-f="points" style="width:70px;padding:.35rem .5rem"></label>
+          <button class="icon-btn" title="Move up" data-act="up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon-btn" title="Move down" data-act="down" ${i === qs.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icon-btn" title="Duplicate" data-act="dup">⧉</button>
+          <button class="icon-btn" title="Delete" data-act="del">🗑</button>
+        </div>
+      </div>
+      <textarea rows="2" data-f="text" placeholder="Type the question…" style="min-height:60px;margin-bottom:10px">${esc(q.text)}</textarea>
+      ${q.options.map((o, j) => `
+        <div class="opt-row ${q.answer === j ? 'is-correct' : ''}">
+          <input type="radio" name="ans_${i}" title="Mark as correct answer" data-ans="${j}" ${q.answer === j ? 'checked' : ''}>
+          <span class="ltr">${letter(j)}</span>
+          <input type="text" data-opt="${j}" value="${esc(o)}" placeholder="Option ${letter(j)}">
+          ${q.options.length > 2 ? `<button class="icon-btn" data-delopt="${j}" title="Remove option">✕</button>` : ''}
+        </div>`).join('')}
+      <input type="text" data-f="explanation" value="${esc(q.explanation || '')}" placeholder="💡 Explanation shown in corrections (optional)" style="margin-top:4px;font-size:.88rem">
+      <div class="spread" style="margin-top:6px">
+        ${q.options.length < 6 ? `<button class="btn ghost sm" data-act="addopt">+ Add option</button>` : '<span></span>'}
+        <span class="small ${q.answer === null || q.answer === undefined ? '' : 'muted'}" style="${q.answer === null || q.answer === undefined ? 'color:#ff6b81' : ''}">${q.answer === null || q.answer === undefined ? '● Select the correct answer (radio button)' : '✓ Correct answer: ' + letter(q.answer)}</span>
+      </div>
+    </div>`).join('');
+
+  $$('.q-editor').forEach(box => {
+    const i = +box.dataset.q, q = editor.questions[i];
+    box.querySelector('[data-f=text]').oninput = e => { q.text = e.target.value; dirty = true; };
+    box.querySelector('[data-f=explanation]').oninput = e => { q.explanation = e.target.value; dirty = true; };
+    box.querySelector('[data-f=points]').oninput = e => { q.points = parseInt(e.target.value, 10) || 1; dirty = true; updateSums(); };
+    box.querySelectorAll('[data-opt]').forEach(inp => inp.oninput = e => { q.options[+inp.dataset.opt] = e.target.value; dirty = true; });
+    box.querySelectorAll('[data-ans]').forEach(r => r.onchange = () => { q.answer = +r.dataset.ans; dirty = true; renderQuestions(); });
+    box.querySelectorAll('[data-delopt]').forEach(b => b.onclick = () => {
+      const j = +b.dataset.delopt; q.options.splice(j, 1);
+      if (q.answer === j) q.answer = null; else if (q.answer > j) q.answer--;
+      dirty = true; renderQuestions();
+    });
+    box.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+      const a = b.dataset.act, Q = editor.questions;
+      if (a === 'up' && i > 0) [Q[i - 1], Q[i]] = [Q[i], Q[i - 1]];
+      if (a === 'down' && i < Q.length - 1) [Q[i + 1], Q[i]] = [Q[i], Q[i + 1]];
+      if (a === 'del') Q.splice(i, 1);
+      if (a === 'dup') { const c = JSON.parse(JSON.stringify(q)); delete c.id; Q.splice(i + 1, 0, c); }
+      if (a === 'addopt') q.options.push('');
+      dirty = true; renderQuestions();
+    });
+  });
+}
+function updateSums() { $('#sumP').textContent = editor.questions.reduce((s, q) => s + (parseInt(q.points, 10) || 1), 0); }
+
+async function saveQuiz(id, publish, opts = {}) {
+  // client-side validation
+  const errs = [];
+  if (!editor.title.trim()) errs.push('Give the quiz a title.');
+  if (!editor.questions.length) errs.push('Add at least one question.');
+  editor.questions.forEach((q, i) => {
+    q.options = q.options.map(o => o.trim());
+    const filled = q.options.filter(Boolean);
+    if (!q.text.trim()) errs.push(`Question ${i + 1}: question text is empty.`);
+    if (filled.length < 2) errs.push(`Question ${i + 1}: needs at least 2 options.`);
+    if (q.answer === null || q.answer === undefined || !q.options[q.answer]) errs.push(`Question ${i + 1}: select the correct answer.`);
+  });
+  if (errs.length) {
+    return modal(`<h3>Please fix these first</h3><ul class="muted" style="padding-left:18px;max-height:300px;overflow:auto">${errs.slice(0, 15).map(e => `<li>${esc(e)}</li>`).join('')}${errs.length > 15 ? `<li>…and ${errs.length - 15} more</li>` : ''}</ul><div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>OK</button></div>`);
+    return;
+  }
+  // Check the English before saving (never blocks saving if the checker is unavailable)
+  if (!opts.skipCheck) {
+    const b = publish && !editor.published ? $('#savePub') : $('#saveDraft');
+    setBusy(b, true, 'Checking English…');
+    let d = null;
+    try { d = await runEnglishCheck(); } catch {}
+    setBusy(b, false);
+    if (d && d.issues.length) {
+      return showEnglishReview(d, { label: publish && !editor.published ? '🚀 Publish anyway' : '💾 Save anyway', fn: () => saveQuiz(id, publish, { skipCheck: true }) });
+    }
+  }
+  // Remove empty options & remap answer index
+  const payloadQs = editor.questions.map(q => {
+    const correctText = q.options[q.answer];
+    let correctIdx = -1;
+    const opts = [];
+    q.options.forEach((o, j) => { if (o) { if (j === q.answer) correctIdx = opts.length; opts.push(o); } });
+    return { id: q.id, text: q.text.trim(), options: opts, answer: correctIdx, points: q.points || 1, explanation: (q.explanation || '').trim(), origin: q.origin };
+  });
+  const body = { ...editor, questions: payloadQs, published: publish };
+  const btn = publish && !editor.published ? $('#savePub') : $('#saveDraft');
+  setBusy(btn, true, 'Saving…');
+  try {
+    const d = id ? await call('PUT', `/api/admin/quizzes/${id}`, body) : await call('POST', '/api/admin/quizzes', body);
+    dirty = false;
+    toast(publish ? 'Quiz saved & published 🚀' : 'Quiz saved.', 'success');
+    Router.go('#/admin/quizzes');
+  } catch (e) { toast(e.message, 'error', 5000); setBusy(btn, false); }
+}
+
+/* ---- English check ---- */
+let engResult = null;
+const SEG_RE = /^q(\d+)\.(text|exp|o(\d+))$/;
+function collectSegments() {
+  const segs = [];
+  if (editor.title.trim()) segs.push({ key: 'title', kind: 'title', text: editor.title });
+  if ((editor.description || '').trim()) segs.push({ key: 'desc', kind: 'text', text: editor.description });
+  editor.questions.forEach((q, i) => {
+    if (q.text.trim()) segs.push({ key: `q${i}.text`, kind: 'question', text: q.text });
+    q.options.forEach((o, j) => { if (o && o.trim()) segs.push({ key: `q${i}.o${j}`, kind: 'option', text: o }); });
+    if ((q.explanation || '').trim()) segs.push({ key: `q${i}.exp`, kind: 'text', text: q.explanation });
+  });
+  return segs;
+}
+function getSeg(key) {
+  if (key === 'title') return editor.title;
+  if (key === 'desc') return editor.description || '';
+  const m = key.match(SEG_RE), q = m && editor.questions[+m[1]];
+  if (!q) return null;
+  return m[2] === 'text' ? q.text : m[2] === 'exp' ? (q.explanation || '') : q.options[+m[3]];
+}
+function setSeg(key, v) {
+  if (key === 'title') { editor.title = v; return; }
+  if (key === 'desc') { editor.description = v; return; }
+  const m = key.match(SEG_RE), q = editor.questions[+m[1]];
+  if (m[2] === 'text') q.text = v; else if (m[2] === 'exp') q.explanation = v; else q.options[+m[3]] = v;
+}
+function segLabel(key) {
+  if (key === 'title') return 'Quiz title';
+  if (key === 'desc') return 'Description';
+  const m = key.match(SEG_RE);
+  return `Q${+m[1] + 1} · ${m[2] === 'text' ? 'Question' : m[2] === 'exp' ? 'Explanation' : 'Option ' + letter(+m[3])}`;
+}
+const isSpelling = it => /MORFOLOGIK|SPELL/i.test(it.rule);
+// "Fix all" only applies safe fixes: never changes names (capitalised words) or answer options, except pure capitalisation fixes
+const safeFix = it => {
+  if (!it.replacements.length) return false;
+  const r = it.replacements[0], o = it.original || '';
+  if (r.toLowerCase() === o.toLowerCase()) return true;
+  if (/\.o\d+$/.test(it.key)) return false;
+  if (isSpelling(it) && /^[A-Z]/.test(o)) return false;
+  return true;
+};
+async function runEnglishCheck() {
+  const segments = collectSegments();
+  const d = segments.length ? await call('POST', '/api/admin/check-english', { segments }) : { issues: [], engine: 'none' };
+  d.issues.forEach(it => { it.done = false; });
+  engResult = d;
+  updateEngCard();
+  return d;
+}
+function updateEngCard() {
+  const st = $('#engStatus'); if (!st || !engResult) return;
+  const left = engResult.issues.filter(i => !i.done).length;
+  st.innerHTML = left
+    ? `<span style="color:#ff9f43">⚠ ${left} possible mistake${left > 1 ? 's' : ''} found.</span> <a href="javascript:void 0" id="engReview" class="gold">Review</a>`
+    : `<span style="color:#3fe0b5">✅ No English mistakes found.</span>${engResult.engine === 'basic' ? ' <span class="dim">(basic check: the full grammar checker was unreachable)</span>' : ''}`;
+  const r = $('#engReview'); if (r) r.onclick = () => showEnglishReview(engResult);
+}
+function refreshEditorFields() {
+  if ($('#f_title')) $('#f_title').value = editor.title;
+  if ($('#f_desc')) $('#f_desc').value = editor.description || '';
+  renderQuestions(); updateEngCard();
+}
+function applyFix(d, idx, rep) {
+  const it = d.issues[idx], cur = getSeg(it.key);
+  if (cur == null || cur.substr(it.offset, it.length) !== it.original) { it.done = true; toast('That text was changed. Run the check again.', 'error'); return false; }
+  setSeg(it.key, cur.slice(0, it.offset) + rep + cur.slice(it.offset + it.length));
+  const delta = rep.length - it.length, end = it.offset + it.length;
+  d.issues.forEach((o, k) => {
+    if (k === idx || o.done || o.key !== it.key) return;
+    if (o.offset >= end) o.offset += delta;
+    else if (o.offset + o.length > it.offset) o.done = true; // overlapped: stale
+  });
+  it.done = true; dirty = true;
+  return true;
+}
+let ignoredKeys = [];
+function showEnglishReview(d, saveAnyway) {
+  ignoredKeys = [];
+  const m = modal(`
+    <div class="spread"><h3 style="margin:0">✍️ English check</h3><span class="dim small">${d.engine === 'basic' ? 'Basic check' : 'Spelling &amp; grammar'}</span></div>
+    <p class="muted small" id="engSum"></p>
+    <div id="engList" style="max-height:56vh;overflow:auto;padding-right:4px"></div>
+    <div class="row" style="justify-content:space-between;margin-top:16px">
+      <button class="btn" id="fixAll">✨ Fix all</button>
+      <div class="row">${saveAnyway ? `<button class="btn ghost" id="saveAny">${saveAnyway.label}</button>` : ''}<button class="btn primary" id="engDone">Done</button></div>
+    </div>`, { wide: true, onClose: refreshEditorFields });
+  const draw = () => {
+    const open = d.issues.map((it, idx) => ({ it, idx })).filter(x => !x.it.done);
+    $('#engSum', m.el).innerHTML = open.length ? `${open.length} possible mistake${open.length > 1 ? 's' : ''}. Click a suggestion to fix it, or <b>Ignore</b> if it's correct (for example a name). <b>Fix all</b> never changes names or answer options.` : '✅ All done. Nothing left to fix.';
+    const nSafe = open.filter(x => safeFix(x.it)).length;
+    $('#fixAll', m.el).hidden = !nSafe;
+    $('#fixAll', m.el).textContent = `✨ Fix all safe ones (${nSafe})`;
+    $('#fixAll', m.el).title = 'Names and answer options are never changed automatically. Check those yourself.';
+    if (saveAnyway && !open.length) { $('#saveAny', m.el).textContent = '💾 Save now'; $('#saveAny', m.el).className = 'btn primary'; $('#engDone', m.el).className = 'btn ghost'; }
+    $('#engList', m.el).innerHTML = open.map(({ it, idx }) => {
+      const cur = getSeg(it.key) || '';
+      const a = Math.max(0, it.offset - 50), b = Math.min(cur.length, it.offset + it.length + 50);
+      return `<div class="eng-item">
+        <div class="spread small" style="gap:10px"><b class="gold">${esc(segLabel(it.key))}</b><span class="muted" style="text-align:right">${esc(it.message)}</span></div>
+        <div class="eng-ctx">${a > 0 ? '…' : ''}${esc(cur.slice(a, it.offset))}<mark>${it.length ? esc(cur.substr(it.offset, it.length)) : '&nbsp;'}</mark>${esc(cur.slice(it.offset + it.length, b))}${b < cur.length ? '…' : ''}</div>
+        <div class="row" style="gap:6px">${it.replacements.map((r, ri) => `<button class="btn sm ${ri === 0 ? 'primary' : ''}" data-fix="${idx}" data-r="${ri}">${r === '' ? '(remove)' : r === ' ' ? '(single space)' : esc(r)}</button>`).join('')}
+          <button class="btn ghost sm" data-ign="${idx}">Ignore</button>
+          ${isSpelling(it) && it.original ? `<button class="btn ghost sm" data-dict="${idx}" title="The checker will accept this word for every admin from now on">📖 Add "${esc(it.original)}" to dictionary</button>` : ''}</div>
+      </div>`;
+    }).join('');
+    $$('[data-fix]', m.el).forEach(b => b.onclick = () => { applyFix(d, +b.dataset.fix, d.issues[+b.dataset.fix].replacements[+b.dataset.r]); draw(); });
+    $$('[data-ign]', m.el).forEach(b => b.onclick = () => { const it = d.issues[+b.dataset.ign]; it.done = true; ignoredKeys.push(it.key + '|' + it.original); draw(); });
+    $$('[data-dict]', m.el).forEach(b => b.onclick = async () => {
+      const w = d.issues[+b.dataset.dict].original;
+      try { await call('POST', '/api/admin/dictionary', { word: w }); } catch (e) { return toast(e.message, 'error'); }
+      d.issues.forEach(o => { if (!o.done && isSpelling(o) && o.original.toLowerCase() === w.toLowerCase()) o.done = true; });
+      toast(`"${w}" added to the dictionary.`, 'success'); draw();
+    });
+  };
+  $('#fixAll', m.el).onclick = async () => {
+    let n = 0;
+    d.issues.forEach((it, idx) => { if (!it.done && safeFix(it) && applyFix(d, idx, it.replacements[0])) n++; });
+    // Re-check: fixes that overlapped (e.g. "the the" + capital letter) show up again
+    const btn = $('#fixAll', m.el); setBusy(btn, true, 'Re-checking…');
+    try {
+      
+      const nd = await call('POST', '/api/admin/check-english', { segments: collectSegments() });
+      d.engine = nd.engine;
+      d.issues = nd.issues.map(it => ({ ...it, done: false }));
+      // anything the admin already chose to ignore stays ignored
+      const ignored = new Set(ignoredKeys);
+      d.issues.forEach(it => { if (ignored.has(it.key + '|' + it.original)) it.done = true; });
+
+    } catch {}
+    setBusy(btn, false);
+    engResult = d;
+    toast(`Fixed ${n} mistake${n === 1 ? '' : 's'}.`, 'success'); draw();
+  };
+  $('#engDone', m.el).onclick = () => m.close();
+  if (saveAnyway) $('#saveAny', m.el).onclick = () => { m.close(); saveAnyway.fn(); };
+  draw();
+}
+
+/* ---- Question suggestions (shared by the other hall) ---- */
+function suggestionsHTML(quizzes) {
+  return quizzes.map(q => `
+    <div class="card sug-quiz">
+      <div class="spread" style="margin-bottom:8px"><label class="check"><input type="checkbox" data-allq="${q.id}"> <b>${esc(q.title)}</b></label>
+        <span class="dim small">${hallTag(q.hall)} · ${q.questions.length} question${q.questions.length > 1 ? 's' : ''} · ${relTime(q.updatedAt)}</span></div>
+      ${q.questions.map(x => `<label class="sug-q ${x.used ? 'used' : ''}">
+        <input type="checkbox" data-sq="${x.id}" data-quiz="${q.id}">
+        <div style="flex:1;min-width:0"><div class="sug-text">${esc(x.text)}</div>
+          <div class="small sug-opts">${x.options.map((o, j) => `<span class="${j === x.answer ? 'ok' : ''}">${letter(j)}. ${esc(o)}${j === x.answer ? ' ✓' : ''}</span>`).join('')}</div>
+          ${x.explanation ? `<div class="dim small" style="margin-top:4px">💡 ${esc(x.explanation)}</div>` : ''}</div>
+        ${x.used ? '<span class="badge open">Added</span>' : x.dismissed ? '<span class="badge closed">Dismissed</span>' : '<span class="badge upcoming">New</span>'}
+      </label>`).join('')}
+    </div>`).join('');
+}
+function bindSuggestionChecks(root, onChange) {
+  $$('[data-allq]', root).forEach(c => c.onchange = () => { $$(`[data-quiz="${c.dataset.allq}"]`, root).forEach(x => { x.checked = c.checked; }); onChange(); });
+  $$('[data-sq]', root).forEach(c => c.onchange = onChange);
+}
+function selectedSuggestions(root, quizzes) {
+  const ids = new Set($$('[data-sq]:checked', root).map(c => c.dataset.sq));
+  const out = [];
+  quizzes.forEach(q => q.questions.forEach(x => {
+    if (ids.has(x.id)) out.push({ text: x.text, options: x.options.slice(), answer: x.answer, points: x.points || 1, explanation: x.explanation || '', origin: { questionId: x.id, quizId: q.id, hall: q.hall, title: q.title } });
+  }));
+  return out;
+}
+async function openSuggestionsModal() {
+  let d;
+  try { d = await call('GET', '/api/admin/suggestions'); } catch (e) { return toast(e.message, 'error'); }
+  if (!d.quizzes.length) return modal(`<h3>💡 No suggestions yet</h3><p class="muted">${esc(otherHallName())}${isSuper() ? '' : ' Hall'} hasn't shared any questions yet. Shared questions appear here as soon as they upload a quiz.</p><div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>OK</button></div>`);
+  const m = modal(`<h3>💡 Add questions from ${esc(otherHallName())}${isSuper() ? '' : ' Hall'}</h3>
+    <p class="muted small">Tick the questions you want. They're copied into this quiz, and you can edit them afterwards.</p>
+    <div style="max-height:58vh;overflow:auto" id="sugList">${suggestionsHTML(d.quizzes)}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="sugAdd" disabled>Add selected</button></div>`, { wide: true });
+  const upd = () => { const n = $$('[data-sq]:checked', m.el).length; $('#sugAdd', m.el).disabled = !n; $('#sugAdd', m.el).textContent = n ? `Add ${n} question${n > 1 ? 's' : ''}` : 'Add selected'; };
+  bindSuggestionChecks(m.el, upd);
+  $('#sugAdd', m.el).onclick = () => {
+    const qs = selectedSuggestions(m.el, d.quizzes);
+    editor.questions = editor.questions.concat(qs); dirty = true; m.close(); renderQuestions();
+    toast(`${qs.length} question(s) added. Review them, then save.`, 'success');
+  };
+}
+async function renderSuggestions() {
+  const main = shell('suggestions');
+  let showDismissed = false;
+  const load = async () => {
+    let d, mine;
+    try { [d, mine] = await Promise.all([call('GET', `/api/admin/suggestions${showDismissed ? '?dismissed=1' : ''}`), call('GET', '/api/admin/quizzes')]); }
+    catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+    const myQuizzes = mine.quizzes;
+    main.innerHTML = `
+      <div class="spread" style="margin-bottom:16px"><div><h1>💡 Question suggestions</h1>
+        <p class="muted" style="margin:0;max-width:760px">${isSuper() ? 'Questions each hall has shared with the other.' : `Questions <b>${esc(otherHallName())} Hall</b> has shared. Add any of them to your own quizzes.`} Your own hall-only quizzes are shared with them the same way (you can switch this off per quiz).</p></div>
+        <label class="check small"><input type="checkbox" id="showDis" ${showDismissed ? 'checked' : ''}> Show dismissed</label></div>
+      ${d.quizzes.length ? `
+        <div class="card sug-bar">
+          <b id="selCount">0 selected</b>
+          <select id="target" style="width:auto;flex:1;min-width:200px"><option value="">➕ Start a new quiz with them</option>${myQuizzes.map(q => `<option value="${q.id}">Add to: ${esc(q.title)}</option>`).join('')}</select>
+          <button class="btn primary" id="addSel" disabled>Add selected</button>
+          <button class="btn ghost" id="disSel" disabled>${showDismissed ? 'Restore / dismiss' : 'Dismiss'}</button>
+        </div>
+        <div id="sugList">${suggestionsHTML(d.quizzes)}</div>`
+      : `<div class="card empty"><div class="big">💡</div><h3>No suggestions ${showDismissed ? '' : 'right now'}</h3><p>${isSuper() ? 'Neither hall has shared questions yet.' : `When ${esc(otherHallName())} Hall uploads a quiz with sharing on, its questions appear here.`}</p></div>`}`;
+    $('#showDis').onchange = e => { showDismissed = e.target.checked; load(); };
+    if (!d.quizzes.length) return;
+    const upd = () => { const n = $$('[data-sq]:checked').length; $('#selCount').textContent = `${n} selected`; $('#addSel').disabled = $('#disSel').disabled = !n; };
+    bindSuggestionChecks(main, upd);
+    $('#addSel').onclick = async () => {
+      const qs = selectedSuggestions(main, d.quizzes), target = $('#target').value;
+      if (!target) { pendingQuestions = qs; return Router.go('#/admin/new'); }
+      try { const r = await call('POST', `/api/admin/quizzes/${target}/add-questions`, { questionIds: qs.map(q => q.origin.questionId) }); toast(`${r.added} question(s) added to "${myQuizzes.find(q => q.id === target).title}".`, 'success'); load(); }
+      catch (e) { toast(e.message, 'error'); }
+    };
+    $('#disSel').onclick = async () => {
+      const ids = $$('[data-sq]:checked').map(c => c.dataset.sq);
+      const all = d.quizzes.flatMap(q => q.questions);
+      const restore = showDismissed && ids.every(id => all.find(x => x.id === id)?.dismissed);
+      try { await call('POST', '/api/admin/suggestions/dismiss', { questionIds: ids, restore }); toast(restore ? 'Restored.' : `${ids.length} suggestion(s) dismissed. They won't show again.`, 'success'); load(); }
+      catch (e) { toast(e.message, 'error'); }
+    };
+  };
+  load();
+}
+
+/* ---- Import helpers ---- */
+function parseCSV(text) {
+  const rows = []; let row = [], field = '', q = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ',' || c === ';' && !text.slice(0, 2000).includes(',')) { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(field); rows.push(row); row = []; field = ''; }
+    else field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim()));
+}
+function resolveAnswer(ans, options) {
+  const a = String(ans ?? '').trim();
+  if (!a) return null;
+  if (/^[A-Fa-f]$/.test(a)) { const i = a.toUpperCase().charCodeAt(0) - 65; return i < options.length ? i : null; }
+  if (/^\(?[A-Fa-f][\).:]?$/.test(a)) return resolveAnswer(a.replace(/[^A-Fa-f]/g, ''), options);
+  if (/^[1-6]$/.test(a) && options.length >= +a && !options.some(o => o.trim() === a)) return +a - 1;
+  const i = options.findIndex(o => o.trim().toLowerCase() === a.toLowerCase());
+  return i >= 0 ? i : null;
+}
+function importFromCSV(text) {
+  const rows = parseCSV(text);
+  if (!rows.length) return { questions: [], warnings: ['The file is empty.'] };
+  const head = rows[0].map(h => h.trim().toLowerCase());
+  const hasHeader = head.some(h => /question/.test(h));
+  let qi = 0, ai = -1, pi = -1, optIdx = [];
+  if (hasHeader) {
+    qi = head.findIndex(h => /question/.test(h));
+    ai = head.findIndex(h => /^(answer|correct|correct[_ ]?answer|ans|key)$/.test(h));
+    pi = head.findIndex(h => /^(points?|marks?|score)$/.test(h));
+    var ei = head.findIndex(h => /^(explanation|explain|reason|note)$/.test(h));
+    optIdx = head.map((h, i) => (/^(option|opt|choice)?[\s_]*([a-f]|[1-6])$/.test(h) ? i : -1)).filter(i => i >= 0 && i !== qi && i !== ai && i !== pi && i !== ei);
+  }
+  const warnings = [];
+  const questions = (hasHeader ? rows.slice(1) : rows).map((r, n) => {
+    let text, options, ans, points = 1;
+    if (hasHeader) {
+      text = r[qi]; options = optIdx.map(i => (r[i] || '').trim()).filter(Boolean);
+      ans = ai >= 0 ? r[ai] : ''; if (pi >= 0) points = parseInt(r[pi], 10) || 1;
+    } else {
+      const cells = r.map(c => c.trim());
+      while (cells.length && !cells[cells.length - 1]) cells.pop();
+      if (/^\d+$/.test(cells[cells.length - 1]) && /^[A-Fa-f]$/.test(cells[cells.length - 2] || '')) points = +cells.pop();
+      ans = cells.pop(); text = cells.shift(); options = cells.filter(Boolean);
+    }
+    const answer = resolveAnswer(ans, options);
+    if (answer === null) warnings.push(`Row ${n + (hasHeader ? 2 : 1)}: couldn't find the correct answer "${ans || ''}". Please select it manually.`);
+    return { text: (text || '').trim(), options: options.length ? options : ['', ''], answer, points, explanation: hasHeader && ei >= 0 ? (r[ei] || '').trim() : '' };
+  }).filter(q => q.text);
+  return { questions, warnings };
+}
+function importFromText(text) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const questions = []; const warnings = [];
+  let cur = null;
+  const push = () => { if (cur && cur.text.trim()) questions.push(cur); cur = null; };
+  for (let raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^(?:answer|ans|correct(?:\s*answer)?|key)\s*[:\-=.]?\s*\(?([A-Fa-f])\)?\b/i)) && cur) {
+      cur.answer = m[1].toUpperCase().charCodeAt(0) - 65; continue;
+    }
+    if ((m = line.match(/^(?:answer|ans|correct(?:\s*answer)?)\s*[:\-=]\s*(.+)$/i)) && cur) {
+      const r = resolveAnswer(m[1], cur.options); if (r !== null) cur.answer = r; continue;
+    }
+    if ((m = line.match(/^(?:points?|marks?)\s*[:\-=]\s*(\d+)/i)) && cur) { cur.points = +m[1]; continue; }
+    if ((m = line.match(/^(?:explanation|explain|reason)\s*[:\-=]\s*(.+)$/i)) && cur) { cur.explanation = m[1].trim(); continue; }
+    if ((m = line.match(/^(\*)?\s*\(?([A-Fa-f])[\).:\]]\s*(.+?)\s*(\*)?$/)) && cur) {
+      const idx = m[2].toUpperCase().charCodeAt(0) - 65;
+      if (idx === cur.options.length) { cur.options.push(m[3].replace(/\s*\(correct\)\s*$/i, '').trim()); if (m[1] || m[4] || /\(correct\)\s*$/i.test(m[3])) cur.answer = idx; continue; }
+    }
+    if ((m = line.match(/^(?:q(?:uestion)?\s*)?(\d+)\s*[\).:\-]\s*(.+)$/i))) { push(); cur = { text: m[2], options: [], answer: null, points: 1 }; continue; }
+    if (cur && !cur.options.length) cur.text += '\n' + line;
+    else if (!cur) cur = { text: line, options: [], answer: null, points: 1 };
+    else { push(); cur = { text: line, options: [], answer: null, points: 1 }; }
+  }
+  push();
+  questions.forEach((q, i) => {
+    if (q.options.length < 2) { warnings.push(`Question ${i + 1}: fewer than 2 options found.`); while (q.options.length < 2) q.options.push(''); }
+    if (q.answer === null) warnings.push(`Question ${i + 1}: no answer found. Please select it manually.`);
+  });
+  return { questions, warnings };
+}
+function readFile(f) {
+  if (f.size > 2 * 1024 * 1024) return toast('File too large (max 2MB).', 'error');
+  if (/\.xlsx?$/i.test(f.name)) return toast('Please save your Excel sheet as CSV (File → Save As → CSV) and upload that.', 'error', 6000);
+  const r = new FileReader();
+  r.onload = () => {
+    const text = String(r.result);
+    const looksCSV = /\.csv$/i.test(f.name) || (text.split('\n')[0].split(',').length >= 3);
+    previewImport(looksCSV ? importFromCSV(text) : importFromText(text), f.name);
+  };
+  r.readAsText(f);
+}
+function pasteDialog() {
+  const m = modal(`
+    <h3>📋 Paste questions</h3>
+    <p class="muted small">Copy questions straight from Word, Google Docs or WhatsApp and paste them below. Mark the answer with an <code>Answer: B</code> line, or put an asterisk <code>*</code> after the correct option.</p>
+    <textarea id="pasteArea" rows="14" style="font-family:ui-monospace,Consolas,monospace;font-size:.85rem" placeholder="1. What is the capital of Angola?
+A. Luanda
+B. Maputo
+C. Huambo
+D. Benguela
+Answer: A
+
+2. Mozambique Hall's motto is…
+A) Cradles of Great Ife Queens *
+B) Pride of Ife
+C) The Great Hall"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn ghost" data-close>Cancel</button>
+      <button class="btn primary" id="parseBtn">Preview import →</button>
+    </div>`, { wide: true });
+  setTimeout(() => $('#pasteArea')?.focus(), 50);
+  $('#parseBtn').onclick = () => {
+    const t = $('#pasteArea').value;
+    if (!t.trim()) return toast('Paste some questions first.', 'error');
+    const firstLine = t.trim().split('\n')[0];
+    const res = /^question\s*,/i.test(firstLine) ? importFromCSV(t) : importFromText(t);
+    m.close();
+    previewImport(res, 'pasted text');
+  };
+}
+function previewImport({ questions, warnings }, source) {
+  if (!questions.length) return modal(`<h3>No questions found</h3><p class="muted">We couldn't read any questions from ${esc(source)}. Click <b>Formats</b> to see the supported layouts.</p><div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>OK</button></div>`);
+  const m = modal(`
+    <h3>Import ${questions.length} question${questions.length > 1 ? 's' : ''}</h3>
+    <p class="muted small">From ${esc(source)}</p>
+    ${warnings.length ? `<div class="error-box" style="background:rgba(252,209,22,.08);border-color:rgba(252,209,22,.3);color:var(--gold);max-height:120px;overflow:auto">${warnings.slice(0, 10).map(esc).join('<br>')}${warnings.length > 10 ? `<br>…and ${warnings.length - 10} more` : ''}</div>` : ''}
+    <div style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px 14px">
+      ${questions.map((q, i) => `<div style="padding:10px 0;border-bottom:1px solid var(--border)">
+        <b>${i + 1}. ${esc(q.text)}</b>
+        <div class="small" style="margin-top:4px">${q.options.map((o, j) => `<span style="margin-right:14px;${j === q.answer ? 'color:#3fe0b5;font-weight:700' : 'color:var(--muted)'}">${letter(j)}. ${esc(o)}${j === q.answer ? ' ✓' : ''}</span>`).join('')}</div>
+      </div>`).join('')}
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button class="btn ghost" data-close>Cancel</button>
+      ${editor.questions.length ? `<button class="btn" id="impReplace">Replace existing (${editor.questions.length})</button>` : ''}
+      <button class="btn primary" id="impAppend">${editor.questions.length ? 'Add to existing' : 'Import questions'}</button>
+    </div>`, { wide: true });
+  const go = replace => { editor.questions = replace ? questions : editor.questions.concat(questions); dirty = true; m.close(); renderQuestions(); toast(`${questions.length} question(s) imported. Checking the English…`, 'success');
+    runEnglishCheck().then(d => { if (d.issues.length) toast(`✍️ Found ${d.issues.length} possible English mistake(s). Click "Review" in the English check box.`, 'error', 6000); }).catch(() => {}); };
+  $('#impAppend').onclick = () => go(false);
+  if ($('#impReplace')) $('#impReplace').onclick = () => go(true);
+}
+function formatHelp() {
+  modal(`<h3>Supported upload formats</h3>
+    <h4 style="margin-top:14px">1. CSV file (Excel / Google Sheets → Save as CSV)</h4>
+    <pre class="sample">question,option_a,option_b,option_c,option_d,answer,points
+What is the capital of Angola?,Luanda,Maputo,Huambo,Benguela,A,1
+"Who wrote ""Things Fall Apart""?",Soyinka,Achebe,Okri,Adichie,B,2</pre>
+    <p class="muted small" style="margin-top:8px">• You can have 2–6 options (option_a … option_f). • <b>answer</b> can be a letter (A–F) or the exact option text. • <b>points</b> and <b>explanation</b> are optional.</p>
+    <h4 style="margin-top:14px">2. Plain text (paste from Word / WhatsApp)</h4>
+    <pre class="sample">1. What is the capital of Angola?
+A. Luanda
+B. Maputo
+C. Huambo
+D. Benguela
+Answer: A
+
+2. Which hall's motto is "Cradles of Great Ife Queens"?
+A) Angola
+B) Mozambique *</pre>
+    <p class="muted small" style="margin-top:8px">• Mark the correct answer with <code>Answer: X</code> or a <code>*</code> after the option. • Optional <code>Points: 2</code> and <code>Explanation: …</code> lines.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>Got it</button></div>`, { wide: true });
+}
+
+/* --------------------------- RESULTS --------------------------- */
+async function renderResults(id) {
+  const main = shell('quizzes');
+  let d;
+  try { d = await call('GET', `/api/admin/quizzes/${id}/results`); }
+  catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  const [A, M] = d.halls;
+  const done = d.attempts.filter(a => a.submittedAt);
+  const avg = done.length ? (done.reduce((s, a) => s + a.score, 0) / done.length).toFixed(1) : '—';
+  main.innerHTML = `
+    <a href="#/admin/quizzes" class="muted small">← All quizzes</a>
+    <div class="spread" style="margin:6px 0 20px"><div><h1>Results</h1><p class="muted row" style="margin:0">${esc(d.quiz.title)} · ${d.quiz.questionCount} questions · ${d.quiz.totalPoints} pts ${audienceTag(d.quiz.audience)}</p></div>
+      <div class="row"><button class="btn" id="refresh">↻ Refresh</button><button class="btn primary" id="csv" ${d.attempts.length ? '' : 'disabled'}>⬇ Export CSV</button></div></div>
+    <div class="grid g4" style="margin-bottom:16px">
+      <div class="card stat"><div class="v">${done.length}</div><div class="l">Submitted</div></div>
+      <div class="card stat"><div class="v">${d.attempts.length - done.length}</div><div class="l">In progress</div></div>
+      <div class="card stat"><div class="v gold">${avg}</div><div class="l">Average score</div></div>
+      <div class="card stat"><div class="v">${done.length ? Math.max(...done.map(a => a.score)) : '—'}</div><div class="l">Highest score</div></div>
+    </div>
+    <div class="score-board" style="margin-bottom:20px">
+      <div class="hall-score Angola"><img src="/img/angola.jpg" alt=""><div><div class="muted small">ANGOLA</div><div class="pts">${A.points}</div><div class="dim small">${A.participants} entries · avg ${A.average}%</div></div></div>
+      <div class="mid">VS</div>
+      <div class="hall-score Mozambique"><img src="/img/mozambique.jpg" alt="" style="object-fit:cover"><div><div class="muted small">MOZAMBIQUE</div><div class="pts">${M.points}</div><div class="dim small">${M.participants} entries · avg ${M.average}%</div></div></div>
+    </div>
+    <div class="toolbar"><input id="search" placeholder="Search name or matric no…"><select id="hallF"><option value="">All halls</option><option>Angola</option><option>Mozambique</option></select></div>
+    <div id="tbl"></div>`;
+  const draw = () => {
+    const s = $('#search').value.toLowerCase(), h = $('#hallF').value;
+    const rows = d.attempts.filter(a => (!h || a.hall === h) && (!s || a.name.toLowerCase().includes(s) || a.matricNo.toLowerCase().includes(s)));
+    $('#tbl').innerHTML = rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Rank</th><th>Name</th><th>Matric no</th><th>Hall</th><th>Room</th><th>Score</th><th>Correct</th><th>Time</th><th title="Times the occupant left the quiz page">Left page</th><th>Submitted</th><th></th></tr></thead>
+      <tbody>${rows.map(a => `<tr>
+        <td><b>${a.rank ? (a.rank <= 3 ? ['🥇', '🥈', '🥉'][a.rank - 1] : a.rank) : '—'}</b></td>
+        <td>${esc(a.name)}</td><td class="mono">${esc(a.matricNo)}</td><td>${hallTag(a.hall)}</td><td>${esc(a.room)}</td>
+        <td>${a.submittedAt ? `<b class="gold">${a.score}</b><span class="dim">/${a.total}</span>` : '<span class="badge upcoming">In progress</span>'}</td>
+        <td>${a.correct ?? `${a.answered} answered`}</td><td>${fmtDuration(a.timeTakenSec)}</td>
+        <td>${a.tabSwitches ? `<span style="color:${a.tabSwitches > 3 ? '#ff6b81' : 'var(--gold)'}">${a.tabSwitches}</span>` : '0'}</td>
+        <td class="small">${a.submittedAt ? fmtDate(a.submittedAt) + `<div style="color:${a.submitReason === 'left_page' ? '#ff6b81' : 'var(--dim)'}">${REASON_LABEL[a.submitReason] || ''}</div>` : '—'}</td>
+        <td><button class="btn danger sm" data-reset="${a.id}" data-name="${esc(a.name)}" title="Delete attempt so the occupant can retake">Reset</button></td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="card empty">No attempts${s || h ? ' match your filter' : ' yet'}.</div>`;
+    $$('[data-reset]').forEach(b => b.onclick = async () => {
+      if (!(await confirmBox('Reset attempt?', `This deletes <b>${esc(b.dataset.name)}</b>'s attempt so they can take the quiz again.`, { okText: 'Reset', danger: true }))) return;
+      try { await call('DELETE', `/api/admin/attempts/${b.dataset.reset}`); toast('Attempt reset.', 'success'); renderResults(id); } catch (e) { toast(e.message, 'error'); }
+    });
+  };
+  $('#search').oninput = draw; $('#hallF').onchange = draw; $('#refresh').onclick = () => renderResults(id);
+  $('#csv').onclick = () => downloadFile(`${d.quiz.title.replace(/[^a-z0-9]+/gi, '-')}-results.csv`, toCSV([
+    ['Rank', 'Name', 'Matric No', 'Hall', 'Room', 'Department', 'Phone', 'Score', 'Total', 'Correct', 'Time (s)', 'Times left page', 'How submitted', 'Started', 'Submitted'],
+    ...d.attempts.map(a => [a.rank ?? '', a.name, a.matricNo, a.hall, a.room, a.department, a.phone, a.score ?? '', a.total, a.correct ?? '', a.timeTakenSec ?? '', a.tabSwitches, REASON_LABEL[a.submitReason] || '', a.startedAt, a.submittedAt || 'In progress']),
+    [], ['Hall', 'Participants', 'Points', 'Average %'], ...d.halls.map(h => [h.hall, h.participants, h.points, h.average]),
+  ]));
+  draw();
+}
+
+/* -------------------------- OCCUPANTS -------------------------- */
+async function renderOccupants() {
+  const main = shell('occupants');
+  let list;
+  try { list = (await call('GET', '/api/admin/occupants')).occupants; }
+  catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  main.innerHTML = `
+    <div class="spread" style="margin-bottom:20px"><div><h1>Occupants</h1><p class="muted" style="margin:0">${list.length} registered</p></div>
+      <div class="row"><button class="btn ghost" id="removedBtn">🚫 Removed accounts</button><button class="btn" id="csv" ${list.length ? '' : 'disabled'}>⬇ Export CSV</button></div></div>
+    <div class="toolbar"><input id="search" placeholder="Search name, matric, room…"><select id="hallF"><option value="">All halls</option><option>Angola</option><option>Mozambique</option></select></div>
+    <div id="tbl"></div>`;
+  const draw = () => {
+    const s = $('#search').value.toLowerCase(), h = $('#hallF').value;
+    const rows = list.filter(o => (!h || o.hall === h) && (!s || [o.fullName, o.matricNo, o.room, o.department, o.phone].join(' ').toLowerCase().includes(s)));
+    $('#tbl').innerHTML = rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Matric no</th><th>Hall</th><th>Room</th><th>Department</th><th>Phone</th><th>Quizzes</th><th>Total pts</th><th>Joined</th><th></th></tr></thead>
+      <tbody>${rows.map(o => `<tr>
+        <td><b>${esc(o.fullName)}</b>${o.email ? `<div class="dim small">${esc(o.email)}</div>` : ''}${o.duplicates && o.duplicates.length ? `<div class="dup-flag" title="Same name, phone or email as another account">⚠ Possible duplicate of ${o.duplicates.map(x => `${esc(x.fullName)} (${esc(x.matricNo)})`).join(', ')}</div>` : ''}</td><td class="mono">${esc(o.matricNo)}</td><td>${hallTag(o.hall)}</td>
+        <td>${esc(o.room)}</td><td>${esc(o.department || '—')}</td><td>${esc(o.phone || '—')}</td><td>${o.quizzesTaken}</td><td><b class="gold">${o.totalScore}</b></td>
+        <td class="small">${fmtDate(o.createdAt)}</td>
+        <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" data-pw="${o.id}" data-name="${esc(o.fullName)}">Reset password</button><button class="icon-btn" data-del="${o.id}" data-name="${esc(o.fullName)}" data-matric="${esc(o.matricNo)}" title="Delete">🗑</button></div></td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="card empty">${list.length ? 'No occupants match your search.' : 'No occupants have signed up yet. Share the link to the Occupant Portal!'}</div>`;
+    $$('[data-del]').forEach(b => b.onclick = async () => {
+      if (!(await confirmBox('Delete occupant?', `<b>${esc(b.dataset.name)}</b> and all their quiz attempts will be permanently deleted. They are logged out straight away, and matric number <b>${esc(b.dataset.matric)}</b> can't be used to sign up again. You can undo the block later under <b>Removed accounts</b>.`, { okText: 'Delete', danger: true }))) return;
+      try { await call('DELETE', `/api/admin/occupants/${b.dataset.del}`); toast('Occupant deleted and blocked from signing up again.', 'success'); renderOccupants(); } catch (e) { toast(e.message, 'error'); }
+    });
+    $$('[data-pw]').forEach(b => b.onclick = () => {
+      const m = modal(`<h3>Reset password</h3><p class="muted">Set a new password for <b>${esc(b.dataset.name)}</b>, then share it with them.</p>
+        <div class="field"><label>New password</label><input id="npw" value="${Math.random().toString(36).slice(2, 10)}"></div>
+        <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="setpw">Set password</button></div>`);
+      $('#setpw').onclick = async () => {
+        try { await call('POST', `/api/admin/occupants/${b.dataset.pw}/reset-password`, { password: $('#npw').value }); m.close(); toast('Password reset.', 'success'); } catch (e) { toast(e.message, 'error'); }
+      };
+    });
+  };
+  $('#search').oninput = draw; $('#hallF').onchange = draw;
+  $('#removedBtn').onclick = async () => {
+    let r; try { r = (await call('GET', '/api/admin/removed')).removed; } catch (e) { return toast(e.message, 'error'); }
+    const m = modal(`<h3>🚫 Removed accounts</h3><p class="muted small">These matric numbers were deleted and are blocked from logging in or signing up again.</p>
+      ${r.length ? `<div style="max-height:50vh;overflow:auto">${r.map(x => `<div class="spread" style="padding:10px 0;border-top:1px solid var(--border)">
+        <div><b>${esc(x.fullName)}</b> ${hallTag(x.hall)}<div class="dim small"><span class="mono">${esc(x.matricNo)}</span> · removed ${relTime(x.removedAt)} by ${esc(x.removedBy)}</div></div>
+        <button class="btn sm" data-allow="${esc(x.matricNo)}">Allow sign-up again</button></div>`).join('')}</div>` : '<p class="muted">No removed accounts.</p>'}
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-close>Close</button></div>`);
+    $$('[data-allow]', m.el).forEach(b => b.onclick = async () => {
+      try { await call('POST', '/api/admin/removed/allow', { matricNo: b.dataset.allow }); toast(`${b.dataset.allow} can sign up again.`, 'success'); b.closest('.spread').remove(); } catch (e) { toast(e.message, 'error'); }
+    });
+  };
+  $('#csv').onclick = () => downloadFile('anglomoz-occupants.csv', toCSV([
+    ['Full name', 'Matric No', 'Hall', 'Room', 'Department', 'Phone', 'Email', 'Quizzes taken', 'Total points', 'Joined'],
+    ...list.map(o => [o.fullName, o.matricNo, o.hall, o.room, o.department, o.phone, o.email, o.quizzesTaken, o.totalScore, o.createdAt]),
+  ]));
+  draw();
+}
+
+/* --------------------------- SETTINGS --------------------------- */
+async function renderSettings() {
+  const main = shell('settings');
+  let admins = [];
+  try { admins = (await call('GET', '/api/admin/admins')).admins; } catch {}
+  const hallOptions = sel => ['all', 'Angola', 'Mozambique'].map(h => `<option value="${h}" ${sel === h ? 'selected' : ''}>${h === 'all' ? 'Super admin (both halls)' : h + ' Hall only'}</option>`).join('');
+  main.innerHTML = `
+    <h1>Settings</h1><p class="muted">Your account: <b style="color:var(--text)">${esc(admin.username)}</b> · ${esc(scopeLabel(admin.hall))}</p>
+    <div class="grid g2" style="align-items:start">
+      <form class="card" id="pwForm">
+        <h3>Change your password</h3>
+        <div class="field" style="margin-top:12px"><label>Current password</label><input type="password" name="currentPassword" required></div>
+        <div class="field"><label>New password (min 8 characters)</label><input type="password" name="newPassword" minlength="8" required></div>
+        <div class="field"><label>Confirm new password</label><input type="password" name="confirm" minlength="8" required></div>
+        <button class="btn primary">Update password</button>
+      </form>
+      ${isSuper() ? `<div class="card">
+        <h3>Admin accounts &amp; hall access</h3>
+        <p class="muted small">Hall admins only see their own hall's quizzes, results and occupants. Super admins see everything.</p>
+        ${admins.map(a => `<div class="spread" style="padding:10px 0;border-top:1px solid var(--border)">
+          <div><b>${esc(a.username)}</b> ${a.id === admin.id ? '<span class="badge done">You</span>' : ''}<div class="dim small">Added ${fmtDate(a.createdAt)}</div></div>
+          <div class="row" style="flex-wrap:nowrap">
+            <select data-scope="${a.id}" style="width:auto;padding:.4rem .6rem;font-size:.85rem">${hallOptions(a.hall)}</select>
+            ${a.id !== admin.id ? `<button class="btn danger sm" data-deladm="${a.id}" data-name="${esc(a.username)}">Remove</button>` : ''}
+          </div></div>`).join('')}
+        <form id="addAdm" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
+          <h4>Add another admin</h4>
+          <div class="grid g2" style="gap:10px"><input name="username" placeholder="Username" required><input name="password" type="password" placeholder="Password (8+ chars)" minlength="8" required></div>
+          <select name="hall" style="margin-top:10px">${hallOptions('Angola')}</select>
+          <button class="btn" style="margin-top:10px">+ Add admin</button>
+        </form>
+      </div>
+      <div class="card">
+        <h3>💾 Backup &amp; restore</h3>
+        <p class="muted small">Download everything (admins, occupants, quizzes, scores) as one file. Keep a backup before big changes, or use it to move the site to new hosting.</p>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="bkDl">⬇ Download backup</button><button class="btn" id="bkUp">⬆ Restore from backup…</button></div>
+        <input type="file" id="bkFile" accept=".json,application/json" class="hidden">
+        <p class="dim small" style="margin-top:10px">Restoring <b>replaces all current data</b> with the backup.</p>
+      </div>` : `<div class="card"><h3>Your access</h3><p class="muted">You are the <b>${esc(admin.hall)} Hall admin</b>. You can only see and manage ${esc(admin.hall)} Hall quizzes, results and occupants. Only the super admin can manage admin accounts.</p></div>`}
+    </div>`;
+  $('#pwForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    if (f.newPassword !== f.confirm) return toast('New passwords do not match.', 'error');
+    try { await call('POST', '/api/admin/password', f); toast('Password updated.', 'success'); e.target.reset(); } catch (err) { toast(err.message, 'error'); }
+  };
+  if (!isSuper()) return;
+  $('#bkDl').onclick = async () => {
+    try {
+      const d = await call('GET', '/api/admin/backup');
+      downloadFile(`anglomoz-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(d), 'application/json');
+      toast('Backup downloaded.', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  $('#bkUp').onclick = () => $('#bkFile').click();
+  $('#bkFile').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    let backup;
+    try { backup = JSON.parse(await f.text()); } catch { return toast('That file is not a valid backup.', 'error'); }
+    const d = backup && backup.data;
+    if (!d || !Array.isArray(d.occupants)) return toast('That file is not a valid AngloMoz backup.', 'error');
+    if (!(await confirmBox('Restore this backup?', `This <b>replaces all current data</b> with the backup from ${esc(fmtDate(backup.exportedAt))}: ${d.occupants.length} occupants, ${d.quizzes.length} quizzes, ${d.attempts.length} attempts.`, { okText: 'Restore', danger: true }))) return;
+    try { const r = await call('POST', '/api/admin/restore', { data: d }); toast(`Restored: ${r.counts.occupants} occupants, ${r.counts.quizzes} quizzes.`, 'success'); setTimeout(() => logout(), 1500); }
+    catch (err) { toast(err.message, 'error', 6000); }
+  };
+  $('#addAdm').onsubmit = async e => {
+    e.preventDefault();
+    try { await call('POST', '/api/admin/admins', Object.fromEntries(new FormData(e.target))); toast('Admin added.', 'success'); renderSettings(); } catch (err) { toast(err.message, 'error'); }
+  };
+  $$('[data-scope]').forEach(sel => sel.onchange = async () => {
+    try {
+      await call('PATCH', `/api/admin/admins/${sel.dataset.scope}`, { hall: sel.value });
+      toast('Access updated.', 'success');
+      if (sel.dataset.scope === admin.id) { admin.hall = sel.value; }
+      renderSettings();
+    } catch (err) { toast(err.message, 'error'); renderSettings(); }
+  });
+  $$('[data-deladm]').forEach(b => b.onclick = async () => {
+    if (!(await confirmBox('Remove admin?', `<b>${esc(b.dataset.name)}</b> will no longer be able to log in.`, { danger: true, okText: 'Remove' }))) return;
+    try { await call('DELETE', `/api/admin/admins/${b.dataset.deladm}`); toast('Admin removed.', 'success'); renderSettings(); } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+/* ---------------------------- ROUTER ---------------------------- */
+function navigate(h) { if (Router.current === h) route(); else Router.go(h); }
+async function route() {
+  if (!admin) {
+    if (!Store.get(TK)) return renderLogin();
+    try { admin = (await call('GET', '/api/admin/me')).admin; } catch { return; }
+  }
+  const parts = Router.current.replace(/^#\/?/, '').split('/'); // ['admin', page, id]
+  const page = parts[1], id = parts[2];
+  if (page === 'quizzes') return renderQuizzes();
+  if (page === 'new') return renderEditor(null);
+  if (page === 'edit' && id) return renderEditor(id);
+  if (page === 'results' && id) return renderResults(id);
+  if (page === 'occupants') return renderOccupants();
+  if (page === 'suggestions') return renderSuggestions();
+  if (page === 'settings') return renderSettings();
+  return renderDashboard();
+}
+function leaveGuard() {
+  return dirty ? { title: 'Discard changes?', message: 'You have unsaved changes to this quiz.', okText: 'Discard', danger: true, onConfirm: () => { dirty = false; } } : null;
+}
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+window.AdminPortal = { route, leaveGuard, unmount: () => { dirty = false; }, title: 'Admin Portal' };
+})();
