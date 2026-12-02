@@ -12,11 +12,12 @@ const audienceTag = a => a === 'both' ? `<span class="hall-tag both">⚔ Both ha
 const ANSWER_MODE_LABEL = { immediate: 'Right after submitting', after_close: 'After the quiz closes', hidden: 'Never (hidden)' };
 const otherHallName = () => isSuper() ? 'the other hall' : (admin.hall === 'Angola' ? 'Mozambique' : 'Angola');
 let pendingQuestions = null; // questions picked on the Suggestions page for a new quiz
+let pendingQuizSettings = null; // settings from the random quiz builder
 const REASON_LABEL = { submitted: 'Submitted', time_up: 'Time up (auto)', left_page: 'Left page (auto)', quiz_closed: 'Quiz closed (auto)' };
 
 const call = (m, u, b) => api(m, u, b, TK).catch(e => { if (e.status === 401) logout(true); throw e; });
 
-function logout(expired) {
+function logout(expired) { window.__adminTourShown = false;
   Store.del(TK);
   admin = null;
   if (expired) toast('Session expired. Please log in again.', 'error');
@@ -64,15 +65,21 @@ function shell(active, content) {
       ${link('dashboard', '📊', 'Dashboard')}
       ${link('quizzes', '📚', 'Quizzes')}
       ${link('new', '⬆️', 'Upload Quiz')}
+      ${link('bank', '🏦', 'Question Bank')}
       ${link('suggestions', '💡', 'Suggestions <span class="nav-badge" id="sugBadge" hidden></span>')}
+      ${link('certificates', '🎓', 'Certificates <span class="nav-badge" id="certBadge" hidden></span>')}
       ${link('occupants', '👥', 'Occupants')}
       <div class="sep"></div>
       ${link('settings', '⚙️', 'Settings')}
+      <a href="javascript:void 0" id="tourLink">✨ What's new</a>
       <a href="#/">🌐 View site</a>
     </nav>
     <section class="admin-main" id="main">${content || '<div class="loading"><span class="spinner"></span></div>'}</section>
   </div>`;
   call('GET', '/api/admin/suggestions?count=1').then(d => { const b = $('#sugBadge'); if (b && d.fresh) { b.textContent = d.fresh; b.hidden = false; } }).catch(() => {});
+  call('GET', '/api/admin/certificates').then(d => { const b = $('#certBadge'); if (b && d.pendingForMe) { b.textContent = d.pendingForMe; b.hidden = false; } }).catch(() => {});
+  $('#tourLink').onclick = () => Tour.show('admin');
+  maybeTour();
   return $('#main');
 }
 
@@ -126,7 +133,7 @@ async function renderQuizzes() {
           <td><b>${esc(q.title)}</b><div class="dim small">${q.timeLimit} min${q.strictMode ? ' · 🔒 strict' : ''} · by ${esc(q.createdBy || '—')}</div></td>
           <td>${audienceTag(q.audience)}</td>
           <td>${statusBadge(q.status)}</td>
-          <td>${q.questionCount} <span class="dim">(${q.totalPoints} pts)</span></td>
+          <td>${q.perPerson < q.questionCount ? `<b>${q.perPerson}</b> <span class="dim">of ${q.questionCount}</span><div class="dim small">per occupant</div>` : `${q.questionCount} <span class="dim">(${q.totalPoints} pts)</span>`}</td>
           <td class="small">${q.startAt ? 'From ' + fmtDate(q.startAt) : 'Opens on publish'}<br><span class="dim">${q.endAt ? 'Until ' + fmtDate(q.endAt) : 'No end date'}</span></td>
           <td class="small">${ANSWER_MODE_LABEL[q.answerMode] || '—'}${q.answerMode === 'after_close' ? (q.status === 'closed' ? ' <span class="badge open">released</span>' : '') : ''}</td>
           <td><b>${q.submissions}</b>${q.inProgress ? ` <span class="dim small">+${q.inProgress} live</span>` : ''}</td>
@@ -170,11 +177,12 @@ async function renderEditor(id) {
     try { const d = await call('GET', `/api/admin/quizzes/${id}`); editor = JSON.parse(JSON.stringify(d.quiz)); attempts = d.attempts; }
     catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
   } else {
-    editor = { title: '', description: '', timeLimit: 15, startAt: null, endAt: null, audience: isSuper() ? 'both' : admin.hall, answerMode: 'after_close', strictMode: true, shuffleQuestions: true, showLeaderboard: true, shareQuestions: true, published: false, questions: [] };
+    editor = { title: '', description: '', timeLimit: 15, startAt: null, endAt: null, audience: isSuper() ? 'both' : admin.hall, answerMode: 'after_close', strictMode: true, shuffleQuestions: true, shuffleOptions: true, questionsPerAttempt: 0, showLeaderboard: true, shareQuestions: true, published: false, questions: [] };
   }
   dirty = false;
   engResult = null;
   if (!id && pendingQuestions) { editor.questions = pendingQuestions; pendingQuestions = null; dirty = true; }
+  if (!id && pendingQuizSettings) { if (pendingQuizSettings.title) editor.title = pendingQuizSettings.title; editor.questionsPerAttempt = pendingQuizSettings.questionsPerAttempt || 0; pendingQuizSettings = null; }
   main.innerHTML = `
     <div class="spread" style="margin-bottom:20px">
       <div><h1>${id ? 'Edit quiz' : 'Upload a new quiz'}</h1><p class="muted" style="margin:0">${id ? esc(editor.title) : 'Add questions by hand, upload a CSV, or paste them from a document.'}</p></div>
@@ -213,11 +221,21 @@ async function renderEditor(id) {
           </div>
           <div class="row" style="margin-top:16px;gap:22px">
             <label class="check"><input type="checkbox" id="f_strict" ${editor.strictMode ? 'checked' : ''}> 🔒 Strict mode: auto-submit if they leave the page; no copying</label>
-            <label class="check"><input type="checkbox" id="f_shuffle" ${editor.shuffleQuestions ? 'checked' : ''}> Shuffle question order</label>
+            <label class="check"><input type="checkbox" id="f_shuffle" ${editor.shuffleQuestions ? 'checked' : ''}> 🔀 Hard shuffle question order (different for everyone)</label>
+            <label class="check"><input type="checkbox" id="f_shopt" ${editor.shuffleOptions ? 'checked' : ''}> 🔀 Hard shuffle answer options (A–D) for each person</label>
             <label class="check"><input type="checkbox" id="f_lb" ${editor.showLeaderboard ? 'checked' : ''}> Show leaderboard &amp; count towards hall standings</label>
             <label class="check" id="shareWrap" ${editor.audience === 'both' ? 'hidden' : ''}><input type="checkbox" id="f_share" ${editor.shareQuestions !== false ? 'checked' : ''}> 💡 Share these questions with ${esc(otherHallName())}${isSuper() ? '' : ' Hall'} as suggestions</label>
           </div>
           <div class="hint" id="shareHint" ${editor.audience === 'both' ? 'hidden' : ''}>Shared questions (with answers) show up on the other hall admin's <b>Suggestions</b> page so they can reuse them. Untick to keep this quiz private.</div>
+        </div>
+        <div class="card" style="margin-bottom:16px" id="perCard">
+          <h3>🎲 Questions per occupant</h3>
+          <p class="muted small" style="margin:4px 0 10px">Upload a big pool of questions and let each occupant get only some of them. Everyone gets a <b>different random set</b> — the website avoids giving the same questions to people in the <b>same room</b>, and spreads questions evenly so no question repeats more than needed.</p>
+          <div class="row" style="gap:8px;align-items:center">
+            <div class="seg" id="perSeg">${[0, 10, 20, 30].map(n => `<button type="button" data-per="${n}">${n ? n : 'All'}</button>`).join('')}</div>
+            <span class="muted small">or</span><input id="f_per" type="number" min="0" style="width:90px" value="${editor.questionsPerAttempt || ''}" placeholder="custom">
+          </div>
+          <div class="hint" id="perHint"></div>
         </div>
         <div class="spread" style="margin-bottom:12px"><h3 style="margin:0">Questions <span class="muted" id="qcount"></span></h3>
           <div class="row"><button class="btn sm danger" id="clearAll">Clear all</button><button class="btn sm primary" id="addQ">+ Add question</button></div></div>
@@ -242,12 +260,19 @@ async function renderEditor(id) {
             <button class="btn sm block" id="sugBtn" style="flex:1">💡 Add from ${esc(otherHallName())}${isSuper() ? '' : "'s"} suggestions</button>
           </div>
           <div class="row" style="margin-top:8px">
+            <button class="btn sm block" id="fromBank" style="flex:1">🏦 Add from question bank</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn sm block" id="toBank" style="flex:1">💾 Save these questions to bank</button>
+          </div>
+          <div class="row" style="margin-top:8px">
             <button class="btn ghost sm" id="tplBtn" style="flex:1">⬇ CSV template</button>
             <button class="btn ghost sm" id="fmtBtn" style="flex:1">ℹ Formats</button>
           </div>
         </div>
         <div class="card tight" style="margin-top:14px">
           <div class="spread small"><span class="muted">Questions</span><b id="sumQ">0</b></div>
+          <div class="spread small" style="margin-top:6px"><span class="muted">Each occupant gets</span><b id="sumPer">all</b></div>
           <div class="spread small" style="margin-top:6px"><span class="muted">Total points</span><b id="sumP">0</b></div>
           <div class="spread small" style="margin-top:6px"><span class="muted">Missing answers</span><b id="sumM">0</b></div>
         </div>
@@ -269,7 +294,19 @@ async function renderEditor(id) {
     setBusy(btn, false);
   };
   $('#f_mode').addEventListener('change', e => { editor.answerMode = e.target.value; dirty = true; });
-  ['#f_strict:strictMode', '#f_shuffle:shuffleQuestions', '#f_lb:showLeaderboard'].forEach(s => { const [sel, key] = s.split(':'); $(sel).addEventListener('change', e => { editor[key] = e.target.checked; dirty = true; }); });
+  $$('#perSeg [data-per]').forEach(b => b.onclick = () => { editor.questionsPerAttempt = +b.dataset.per; $('#f_per').value = editor.questionsPerAttempt || ''; dirty = true; updatePer(); });
+  $('#f_per').oninput = e => { editor.questionsPerAttempt = Math.max(0, parseInt(e.target.value, 10) || 0); dirty = true; updatePer(); };
+  $('#fromBank').onclick = openBankPicker;
+  $('#toBank').onclick = async () => {
+    const ok = editor.questions.filter(q => q.text.trim() && q.options.filter(o => o.trim()).length >= 2 && q.answer !== null && q.answer !== undefined && String(q.options[q.answer] || '').trim());
+    if (!ok.length) return toast('Add complete questions first (text, options and the correct answer).', 'error');
+    let tags = []; try { tags = (await loadBank()).tags; } catch {}
+    saveToBankDialog(ok, tags, { title: `💾 Save ${ok.length} question(s) to the bank`, onDone: r => {
+      // link the editor questions to their bank copies (helps avoid repeats across quizzes)
+      const okIdx = r.added.concat(r.skipped.filter(x => x.id)); okIdx.forEach(x => { if (ok[x.index]) ok[x.index].bankId = x.id; }); dirty = true;
+    } });
+  };
+  ['#f_strict:strictMode', '#f_shuffle:shuffleQuestions', '#f_shopt:shuffleOptions', '#f_lb:showLeaderboard'].forEach(s => { const [sel, key] = s.split(':'); $(sel).addEventListener('change', e => { editor[key] = e.target.checked; dirty = true; }); });
 
   const add = () => { editor.questions.push(blankQuestion()); dirty = true; renderQuestions(); setTimeout(() => { const all = $$('.q-editor textarea'); all[all.length - 1]?.focus(); }, 0); };
   $('#addQ').onclick = add; $('#addQ2').onclick = add;
@@ -305,6 +342,7 @@ function renderQuestions() {
   $('#sumP').textContent = qs.reduce((s, q) => s + (parseInt(q.points, 10) || 1), 0);
   const missing = qs.filter(q => q.answer === null || q.answer === undefined || q.answer < 0 || q.answer >= q.options.length).length;
   $('#sumM').textContent = missing; $('#sumM').style.color = missing ? '#ff6b81' : '';
+  updatePer();
   if (!qs.length) {
     list.innerHTML = `<div class="card empty" style="margin-bottom:14px"><div class="big">❓</div><h3>No questions yet</h3><p>Click <b>+ Add question</b>, drop a CSV file, or paste your questions as text.</p></div>`;
     return;
@@ -312,7 +350,7 @@ function renderQuestions() {
   list.innerHTML = qs.map((q, i) => `
     <div class="q-editor" data-q="${i}">
       <div class="head">
-        <span class="qn">Q${i + 1}${q.origin ? ` <span class="origin-tag" title="Added from ${esc(q.origin.title)}">💡 from ${esc(q.origin.hall)}</span>` : ''}</span>
+        <span class="qn">Q${i + 1}${q.origin ? ` <span class="origin-tag" title="Added from ${esc(q.origin.title)}">💡 from ${esc(q.origin.hall)}</span>` : ''}${q.bankId ? ` <span class="origin-tag" title="Linked to the question bank">🏦 bank</span>` : ''}</span>
         <div class="row" style="gap:4px">
           <label class="small muted" style="margin:0 6px 0 0;display:flex;align-items:center;gap:6px">Points <input type="number" min="1" max="100" value="${q.points || 1}" data-f="points" style="width:70px;padding:.35rem .5rem"></label>
           <button class="icon-btn" title="Move up" data-act="up" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -359,13 +397,28 @@ function renderQuestions() {
     });
   });
 }
-function updateSums() { $('#sumP').textContent = editor.questions.reduce((s, q) => s + (parseInt(q.points, 10) || 1), 0); }
+function updateSums() { $('#sumP').textContent = editor.questions.reduce((s, q) => s + (parseInt(q.points, 10) || 1), 0); updatePer(); }
+function updatePer() {
+  if (!$('#perHint')) return;
+  const n = editor.questionsPerAttempt || 0, pool = editor.questions.length;
+  $$('#perSeg [data-per]').forEach(b => b.classList.toggle('on', +b.dataset.per === n));
+  const h = $('#perHint');
+  if (!n || n >= pool && pool && n === pool) { h.innerHTML = `Everyone gets <b>all ${pool}</b> question${pool === 1 ? '' : 's'}.`; h.style.color = ''; }
+  else if (n > pool) { h.innerHTML = `⚠ You chose ${n} per occupant but the pool has only <b>${pool}</b>. Add ${n - pool} more question(s) or lower the number.`; h.style.color = '#ff6b81'; }
+  else {
+    const ratio = pool / n;
+    h.innerHTML = `Each occupant gets <b>${n}</b> random questions out of <b>${pool}</b>. ` + (ratio >= 3 ? '✅ Great variety: roommates will rarely see the same question.' : ratio >= 2 ? '👍 Good variety. For even fewer repeats, add more questions (3× is ideal).' : `⚠ Little variety: people will share many questions. Aim for at least ${n * 2}–${n * 3} questions in the pool.`);
+    h.style.color = ratio >= 2 ? '' : 'var(--gold)';
+  }
+  if ($('#sumPer')) $('#sumPer').textContent = n && n < pool ? `${n} of ${pool}` : 'all';
+}
 
 async function saveQuiz(id, publish, opts = {}) {
   // client-side validation
   const errs = [];
   if (!editor.title.trim()) errs.push('Give the quiz a title.');
   if (!editor.questions.length) errs.push('Add at least one question.');
+  if (editor.questionsPerAttempt > editor.questions.length) errs.push(`You set ${editor.questionsPerAttempt} questions per occupant, but there are only ${editor.questions.length} questions. Add more or lower the number.`);
   editor.questions.forEach((q, i) => {
     q.options = q.options.map(o => o.trim());
     const filled = q.options.filter(Boolean);
@@ -669,7 +722,8 @@ function importFromCSV(text) {
     ai = head.findIndex(h => /^(answer|correct|correct[_ ]?answer|ans|key)$/.test(h));
     pi = head.findIndex(h => /^(points?|marks?|score)$/.test(h));
     var ei = head.findIndex(h => /^(explanation|explain|reason|note)$/.test(h));
-    optIdx = head.map((h, i) => (/^(option|opt|choice)?[\s_]*([a-f]|[1-6])$/.test(h) ? i : -1)).filter(i => i >= 0 && i !== qi && i !== ai && i !== pi && i !== ei);
+    var ti = head.findIndex(h => /^(tags?|category|categories|topic|subject)$/.test(h));
+    optIdx = head.map((h, i) => (/^(option|opt|choice)?[\s_]*([a-f]|[1-6])$/.test(h) ? i : -1)).filter(i => i >= 0 && i !== qi && i !== ai && i !== pi && i !== ei && i !== ti);
   }
   const warnings = [];
   const questions = (hasHeader ? rows.slice(1) : rows).map((r, n) => {
@@ -685,7 +739,7 @@ function importFromCSV(text) {
     }
     const answer = resolveAnswer(ans, options);
     if (answer === null) warnings.push(`Row ${n + (hasHeader ? 2 : 1)}: couldn't find the correct answer "${ans || ''}". Please select it manually.`);
-    return { text: (text || '').trim(), options: options.length ? options : ['', ''], answer, points, explanation: hasHeader && ei >= 0 ? (r[ei] || '').trim() : '' };
+    return { text: (text || '').trim(), options: options.length ? options : ['', ''], answer, points, explanation: hasHeader && ei >= 0 ? (r[ei] || '').trim() : '', ...(hasHeader && ti >= 0 && r[ti] ? { tags: r[ti].split(/[;|,]/).map(t => t.trim()).filter(Boolean) } : {}) };
   }).filter(q => q.text);
   return { questions, warnings };
 }
@@ -706,6 +760,7 @@ function importFromText(text) {
     }
     if ((m = line.match(/^(?:points?|marks?)\s*[:\-=]\s*(\d+)/i)) && cur) { cur.points = +m[1]; continue; }
     if ((m = line.match(/^(?:explanation|explain|reason)\s*[:\-=]\s*(.+)$/i)) && cur) { cur.explanation = m[1].trim(); continue; }
+    if ((m = line.match(/^(?:tags?|category|topic)\s*[:\-=]\s*(.+)$/i)) && cur) { cur.tags = m[1].split(/[;|,]/).map(t => t.trim()).filter(Boolean); continue; }
     if ((m = line.match(/^(\*)?\s*\(?([A-Fa-f])[\).:\]]\s*(.+?)\s*(\*)?$/)) && cur) {
       const idx = m[2].toUpperCase().charCodeAt(0) - 65;
       if (idx === cur.options.length) { cur.options.push(m[3].replace(/\s*\(correct\)\s*$/i, '').trim()); if (m[1] || m[4] || /\(correct\)\s*$/i.test(m[3])) cur.answer = idx; continue; }
@@ -722,14 +777,15 @@ function importFromText(text) {
   });
   return { questions, warnings };
 }
-function readFile(f) {
+function readFile(f, onParsed) {
   if (f.size > 2 * 1024 * 1024) return toast('File too large (max 2MB).', 'error');
   if (/\.xlsx?$/i.test(f.name)) return toast('Please save your Excel sheet as CSV (File → Save As → CSV) and upload that.', 'error', 6000);
   const r = new FileReader();
   r.onload = () => {
     const text = String(r.result);
     const looksCSV = /\.csv$/i.test(f.name) || (text.split('\n')[0].split(',').length >= 3);
-    previewImport(looksCSV ? importFromCSV(text) : importFromText(text), f.name);
+    const res = looksCSV ? importFromCSV(text) : importFromText(text);
+    onParsed ? onParsed(res, f.name) : previewImport(res, f.name);
   };
   r.readAsText(f);
 }
@@ -762,7 +818,7 @@ C) The Great Hall"></textarea>
     previewImport(res, 'pasted text');
   };
 }
-function previewImport({ questions, warnings }, source) {
+function previewImport({ questions, warnings }, source, bankOpts) {
   if (!questions.length) return modal(`<h3>No questions found</h3><p class="muted">We couldn't read any questions from ${esc(source)}. Click <b>Formats</b> to see the supported layouts.</p><div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>OK</button></div>`);
   const m = modal(`
     <h3>Import ${questions.length} question${questions.length > 1 ? 's' : ''}</h3>
@@ -772,13 +828,23 @@ function previewImport({ questions, warnings }, source) {
       ${questions.map((q, i) => `<div style="padding:10px 0;border-bottom:1px solid var(--border)">
         <b>${i + 1}. ${esc(q.text)}</b>
         <div class="small" style="margin-top:4px">${q.options.map((o, j) => `<span style="margin-right:14px;${j === q.answer ? 'color:#3fe0b5;font-weight:700' : 'color:var(--muted)'}">${letter(j)}. ${esc(o)}${j === q.answer ? ' ✓' : ''}</span>`).join('')}</div>
+        ${q.tags && q.tags.length ? `<div class="small" style="margin-top:4px">${tagsLine(q.tags)}</div>` : ''}
       </div>`).join('')}
     </div>
-    <div class="row" style="justify-content:flex-end;margin-top:16px">
+    ${bankOpts ? `<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="impBank">Next: choose tags →</button></div>` : `<div class="row" style="justify-content:flex-end;margin-top:16px">
       <button class="btn ghost" data-close>Cancel</button>
       ${editor.questions.length ? `<button class="btn" id="impReplace">Replace existing (${editor.questions.length})</button>` : ''}
       <button class="btn primary" id="impAppend">${editor.questions.length ? 'Add to existing' : 'Import questions'}</button>
-    </div>`, { wide: true });
+    </div>`}`, { wide: true });
+  if (bankOpts) {
+    $('#impBank').onclick = () => {
+      const ready = questions.filter(q => q.answer !== null && q.options.filter(o => o.trim()).length >= 2);
+      if (!ready.length) return toast('None of these questions has a correct answer marked.', 'error');
+      m.close();
+      saveToBankDialog(ready, bankOpts.tags, { title: `🏦 Add ${ready.length} question(s) to the bank${ready.length < questions.length ? ` (${questions.length - ready.length} without an answer skipped)` : ''}`, onDone: () => { if (Router.current === '#/admin/bank') renderBank(); } });
+    };
+    return;
+  }
   const go = replace => { editor.questions = replace ? questions : editor.questions.concat(questions); dirty = true; m.close(); renderQuestions(); toast(`${questions.length} question(s) imported. Checking the English…`, 'success');
     runEnglishCheck().then(d => { if (d.issues.length) toast(`✍️ Found ${d.issues.length} possible English mistake(s). Click "Review" in the English check box.`, 'error', 6000); }).catch(() => {}); };
   $('#impAppend').onclick = () => go(false);
@@ -830,6 +896,15 @@ async function renderResults(id) {
       <div class="mid">VS</div>
       <div class="hall-score Mozambique"><img src="/img/mozambique.jpg" alt="" style="object-fit:cover"><div><div class="muted small">MOZAMBIQUE</div><div class="pts">${M.points}</div><div class="dim small">${M.participants} entries · avg ${M.average}%</div></div></div>
     </div>
+    <div id="certBanner"></div>
+    ${d.distribution ? `<div class="card" style="margin-bottom:16px"><h3>🎲 Question variety</h3>
+      <p class="muted small" style="margin:4px 0 10px">Each occupant got <b>${d.distribution.perPerson}</b> random questions out of a pool of <b>${d.distribution.pool}</b>.</p>
+      <div class="grid g4">
+        <div class="stat"><div class="v">${d.distribution.minServed}–${d.distribution.maxServed}</div><div class="l">Times each question was given</div></div>
+        <div class="stat"><div class="v">${d.distribution.roommatePairs}</div><div class="l">Pairs of roommates</div></div>
+        <div class="stat"><div class="v ${d.distribution.avgShared ? 'gold' : ''}">${d.distribution.avgShared}</div><div class="l">Avg. shared questions per roommate pair</div></div>
+        <div class="stat"><div class="v">${d.distribution.maxShared}</div><div class="l">Most shared by any roommates</div></div>
+      </div></div>` : ''}
     <div class="toolbar"><input id="search" placeholder="Search name or matric no…"><select id="hallF"><option value="">All halls</option><option>Angola</option><option>Mozambique</option></select></div>
     <div id="tbl"></div>`;
   const draw = () => {
@@ -841,23 +916,368 @@ async function renderResults(id) {
         <td><b>${a.rank ? (a.rank <= 3 ? ['🥇', '🥈', '🥉'][a.rank - 1] : a.rank) : '—'}</b></td>
         <td>${esc(a.name)}</td><td class="mono">${esc(a.matricNo)}</td><td>${hallTag(a.hall)}</td><td>${esc(a.room)}</td>
         <td>${a.submittedAt ? `<b class="gold">${a.score}</b><span class="dim">/${a.total}</span>` : '<span class="badge upcoming">In progress</span>'}</td>
-        <td>${a.correct ?? `${a.answered} answered`}</td><td>${fmtDuration(a.timeTakenSec)}</td>
+        <td>${a.correct != null ? `${a.correct}<span class="dim">/${a.questionCount}</span>` : `${a.answered}/${a.questionCount} answered`}</td><td>${fmtDuration(a.timeTakenSec)}</td>
         <td>${a.tabSwitches ? `<span style="color:${a.tabSwitches > 3 ? '#ff6b81' : 'var(--gold)'}">${a.tabSwitches}</span>` : '0'}</td>
         <td class="small">${a.submittedAt ? fmtDate(a.submittedAt) + `<div style="color:${a.submitReason === 'left_page' ? '#ff6b81' : 'var(--dim)'}">${REASON_LABEL[a.submitReason] || ''}</div>` : '—'}</td>
-        <td><button class="btn danger sm" data-reset="${a.id}" data-name="${esc(a.name)}" title="Delete attempt so the occupant can retake">Reset</button></td></tr>`).join('')}
+        <td><div class="row" style="flex-wrap:nowrap">${a.submittedAt ? `<button class="btn sm" data-cert="${a.id}" title="View / print certificate">🎓</button>` : ''}<button class="btn danger sm" data-reset="${a.id}" data-name="${esc(a.name)}" title="Delete attempt so the occupant can retake">Reset</button></div></td></tr>`).join('')}
       </tbody></table></div>` : `<div class="card empty">No attempts${s || h ? ' match your filter' : ' yet'}.</div>`;
+    $$('[data-cert]').forEach(b => b.onclick = async () => {
+      try { const { certificate } = await call('GET', `/api/admin/attempts/${b.dataset.cert}/certificate`); showCertificate(certificate); } catch (e) { toast(e.message, 'error'); }
+    });
     $$('[data-reset]').forEach(b => b.onclick = async () => {
       if (!(await confirmBox('Reset attempt?', `This deletes <b>${esc(b.dataset.name)}</b>'s attempt so they can take the quiz again.`, { okText: 'Reset', danger: true }))) return;
       try { await call('DELETE', `/api/admin/attempts/${b.dataset.reset}`); toast('Attempt reset.', 'success'); renderResults(id); } catch (e) { toast(e.message, 'error'); }
     });
   };
   $('#search').oninput = draw; $('#hallF').onchange = draw; $('#refresh').onclick = () => renderResults(id);
+  call('GET', '/api/admin/certificates').then(c => {
+    const q = c.quizzes.find(x => x.id === id); const box = $('#certBanner'); if (!q || !box) return;
+    box.innerHTML = `<div class="card tight spread" style="margin-bottom:16px;border-color:${q.approved ? 'rgba(63,224,181,.5)' : 'rgba(252,209,22,.45)'}"><div>🎓 <b>Certificates:</b> ${q.approved ? '<span class="chip ok">✓ Approved by both halls, occupants can download</span>' : `<span class="chip wait">⏳ Waiting for approval</span> ${HALLS_LIST.map(h => q.approvals[h] && q.approvals[h].valid ? `<span class="chip ok">✓ ${h}</span>` : `<span class="chip">${h} pending</span>`).join(' ')}`}</div><a class="btn sm ${q.needsMe ? 'primary' : ''}" href="#/admin/certificates/${id}">${q.needsMe ? 'Review & approve →' : 'Open →'}</a></div>`;
+  }).catch(() => {});
   $('#csv').onclick = () => downloadFile(`${d.quiz.title.replace(/[^a-z0-9]+/gi, '-')}-results.csv`, toCSV([
     ['Rank', 'Name', 'Matric No', 'Hall', 'Room', 'Department', 'Phone', 'Score', 'Total', 'Correct', 'Time (s)', 'Times left page', 'How submitted', 'Started', 'Submitted'],
     ...d.attempts.map(a => [a.rank ?? '', a.name, a.matricNo, a.hall, a.room, a.department, a.phone, a.score ?? '', a.total, a.correct ?? '', a.timeTakenSec ?? '', a.tabSwitches, REASON_LABEL[a.submitReason] || '', a.startedAt, a.submittedAt || 'In progress']),
     [], ['Hall', 'Participants', 'Points', 'Average %'], ...d.halls.map(h => [h.hall, h.participants, h.points, h.average]),
   ]));
   draw();
+}
+
+
+/* -------------------------- QUESTION BANK (v1.5) -------------------------- */
+let bankCache = null;
+const tagChip = (t, on, attr = 'data-tag') => `<button class="tag-chip ${on ? 'on' : ''}" ${attr}="${esc(t)}">${esc(t)}</button>`;
+const tagsLine = tags => (tags || []).map(t => `<span class="tag-pill">${esc(t)}</span>`).join(' ');
+async function loadBank() { bankCache = await call('GET', '/api/admin/bank'); return bankCache; }
+function tagInputHint(tags) {
+  return tags && tags.length ? `<div class="hint">Existing tags: ${tags.slice(0, 14).map(t => `<a href="javascript:void 0" class="tag-suggest" data-t="${esc(t.tag)}">${esc(t.tag)}</a>`).join(', ')}</div>` : '<div class="hint">Separate tags with commas, e.g. <i>Sports, History, Round 1</i></div>';
+}
+function wireTagSuggest(root, input) {
+  root.querySelectorAll('.tag-suggest').forEach(a => a.onclick = () => {
+    const cur = input.value.split(',').map(s => s.trim()).filter(Boolean);
+    if (!cur.some(c => c.toLowerCase() === a.dataset.t.toLowerCase())) cur.push(a.dataset.t);
+    input.value = cur.join(', ');
+  });
+}
+// Weighted random pick: questions used least so far come first, random among equals
+function pickLeastUsed(list, n) {
+  return list.map(q => ({ q, k: (q.usedIn?.length || 0) * 1000 + (q.served || 0), r: Math.random() }))
+    .sort((a, b) => a.k - b.k || a.r - b.r).slice(0, n).map(x => x.q);
+}
+const bankToQuiz = b => ({ text: b.text, options: b.options.slice(), answer: b.answer, points: b.points || 1, explanation: b.explanation || '', bankId: b.id });
+
+async function renderBank() {
+  const main = shell('bank');
+  let data;
+  try { data = await loadBank(); } catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  const sel = new Set();
+  const activeTags = new Set();
+  main.innerHTML = `
+    <div class="spread" style="margin-bottom:16px"><div><h1>🏦 Question bank</h1><p class="muted" style="margin:0">Keep your questions here once, tag them (Sports, History…), and build new quizzes from them in seconds.${isSuper() ? '' : ` You see ${esc(admin.hall)} questions and questions shared with both halls.`}</p></div>
+      <div class="row"><button class="btn" id="bkImport">⬆️ Import CSV / text</button><button class="btn" id="bkAdd">+ Add question</button><button class="btn primary" id="bkBuild">🎲 Build a random quiz</button></div></div>
+    <div class="grid g4" style="margin-bottom:16px">
+      <div class="card stat"><div class="v">${data.questions.length}</div><div class="l">Questions in bank</div></div>
+      <div class="card stat"><div class="v">${data.tags.length}</div><div class="l">Tags</div></div>
+      <div class="card stat"><div class="v">${data.questions.filter(q => !q.usedIn.length).length}</div><div class="l">Never used in a quiz</div></div>
+      <div class="card stat"><div class="v">${data.questions.filter(q => !q.tags.length).length}</div><div class="l">Without tags</div></div>
+    </div>
+    <div class="card tight" style="margin-bottom:12px"><div class="row" style="gap:6px;align-items:center"><span class="muted small" style="margin-right:4px">Filter by tag:</span><div id="tagBar" class="row" style="gap:6px"></div></div></div>
+    <div class="toolbar"><input id="bkSearch" placeholder="Search questions…">
+      ${isSuper() ? `<select id="bkHall"><option value="">All halls</option><option value="both">Both halls</option><option value="Angola">Angola only</option><option value="Mozambique">Mozambique only</option></select>` : ''}
+      <select id="bkUse"><option value="">Used or unused</option><option value="unused">Never used</option><option value="used">Used in a quiz</option></select></div>
+    <div id="bulkBar" class="card tight" style="margin-bottom:12px;display:none"><div class="spread"><b id="selCount"></b><div class="row">
+      <button class="btn sm primary" id="bkToQuiz">📚 New quiz from selected</button><button class="btn sm" id="bkTag">🏷 Add tag</button><button class="btn sm" id="bkUntag">Remove tag</button><button class="btn sm danger" id="bkDel">🗑 Delete</button><button class="btn sm ghost" id="bkClear">Clear selection</button></div></div></div>
+    <div id="bkList"></div>`;
+  const drawTags = () => {
+    $('#tagBar').innerHTML = data.tags.length ? data.tags.map(t => tagChip(t.tag, activeTags.has(t.tag)).replace('</button>', ` <span class="dim">${t.count}</span></button>`)).join('') + (activeTags.size ? `<button class="btn ghost sm" id="tagClear">Clear</button>` : '') : '<span class="dim small">No tags yet. Add tags when you add or import questions.</span>';
+    $$('#tagBar [data-tag]').forEach(b => b.onclick = () => { activeTags.has(b.dataset.tag) ? activeTags.delete(b.dataset.tag) : activeTags.add(b.dataset.tag); drawTags(); draw(); });
+    if ($('#tagClear')) $('#tagClear').onclick = () => { activeTags.clear(); drawTags(); draw(); };
+  };
+  const filtered = () => {
+    const s = $('#bkSearch').value.toLowerCase().trim(), h = $('#bkHall') ? $('#bkHall').value : '', u = $('#bkUse').value;
+    return data.questions.filter(q => (!activeTags.size || q.tags.some(t => activeTags.has(t))) && (!h || q.hall === h) && (!u || (u === 'used' ? q.usedIn.length : !q.usedIn.length))
+      && (!s || q.text.toLowerCase().includes(s) || q.options.some(o => o.toLowerCase().includes(s)) || q.tags.some(t => t.toLowerCase().includes(s))));
+  };
+  const drawBulk = () => { $('#bulkBar').style.display = sel.size ? '' : 'none'; $('#selCount').textContent = `${sel.size} selected`; };
+  const draw = () => {
+    const rows = filtered();
+    $('#bkList').innerHTML = rows.length ? `<div class="spread small" style="margin-bottom:8px"><label class="check"><input type="checkbox" id="selAll" ${rows.every(q => sel.has(q.id)) ? 'checked' : ''}> Select all ${rows.length} shown</label><span class="muted">${rows.length} of ${data.questions.length} questions</span></div>
+      ${rows.map(q => `<div class="card tight bank-q ${sel.has(q.id) ? 'sel' : ''}" style="margin-bottom:8px">
+        <div class="row" style="align-items:flex-start;flex-wrap:nowrap;gap:12px">
+          <input type="checkbox" data-sel="${q.id}" ${sel.has(q.id) ? 'checked' : ''} style="margin-top:4px">
+          <div style="flex:1;min-width:0">
+            <b>${esc(q.text)}</b>
+            <div class="small" style="margin-top:4px">${q.options.map((o, j) => `<span style="margin-right:12px;${j === q.answer ? 'color:#3fe0b5;font-weight:700' : 'color:var(--muted)'}">${letter(j)}. ${esc(o)}${j === q.answer ? ' ✓' : ''}</span>`).join('')}</div>
+            <div class="row small" style="margin-top:6px;gap:6px">${tagsLine(q.tags) || '<span class="dim">no tags</span>'}
+              <span class="dim">· ${q.points} pt${q.points > 1 ? 's' : ''} · ${q.hall === 'both' ? '⚔ both halls' : '🔒 ' + esc(q.hall)} · ${q.usedIn.length ? `used in ${q.usedIn.length} quiz${q.usedIn.length > 1 ? 'zes' : ''}${q.served ? `, given to ${q.served} occupant${q.served > 1 ? 's' : ''}` : ''}` : 'never used'}</span></div>
+          </div>
+          ${q.canEdit ? `<div class="row" style="flex-wrap:nowrap"><button class="icon-btn" title="Edit" data-edit="${q.id}">✎</button><button class="icon-btn" title="Delete" data-bdel="${q.id}">🗑</button></div>` : '<span class="dim small" title="Shared by the super admin">read-only</span>'}
+        </div></div>`).join('')}`
+      : `<div class="card empty"><div class="big">🏦</div><h3>${data.questions.length ? 'No questions match your filter' : 'Your question bank is empty'}</h3><p>${data.questions.length ? 'Try another tag or search.' : 'Import a CSV / pasted list, add questions one by one, or save questions from any quiz editor with “Save to bank”.'}</p></div>`;
+    $$('[data-sel]').forEach(cb => cb.onchange = () => { cb.checked ? sel.add(cb.dataset.sel) : sel.delete(cb.dataset.sel); cb.closest('.bank-q').classList.toggle('sel', cb.checked); drawBulk(); });
+    if ($('#selAll')) $('#selAll').onchange = e => { rows.forEach(q => e.target.checked ? sel.add(q.id) : sel.delete(q.id)); draw(); };
+    $$('[data-edit]').forEach(b => b.onclick = () => bankEditDialog(data.questions.find(q => q.id === b.dataset.edit), data.tags, renderBank));
+    $$('[data-bdel]').forEach(b => b.onclick = async () => {
+      const q = data.questions.find(x => x.id === b.dataset.bdel);
+      if (!(await confirmBox('Delete from bank?', `This permanently removes the question from the bank.${q.usedIn.length ? ' Quizzes that already use it keep their copy.' : ''}`, { danger: true, okText: 'Delete' }))) return;
+      try { await call('DELETE', `/api/admin/bank/${q.id}`); toast('Question deleted.', 'success'); renderBank(); } catch (e) { toast(e.message, 'error'); }
+    });
+    drawBulk();
+  };
+  $('#bkSearch').oninput = draw; $('#bkUse').onchange = draw; if ($('#bkHall')) $('#bkHall').onchange = draw;
+  $('#bkClear').onclick = () => { sel.clear(); draw(); };
+  $('#bkAdd').onclick = () => bankEditDialog(null, data.tags, renderBank);
+  $('#bkImport').onclick = () => bankImportDialog(data.tags);
+  $('#bkBuild').onclick = () => randomQuizDialog(data, [...activeTags]);
+  $('#bkToQuiz').onclick = () => {
+    const qs = data.questions.filter(q => sel.has(q.id));
+    pendingQuestions = qs.map(bankToQuiz); Router.go('#/admin/new');
+  };
+  const editable = () => data.questions.filter(q => sel.has(q.id) && q.canEdit).map(q => q.id);
+  $('#bkTag').onclick = () => {
+    const m = modal(`<h3>🏷 Add tag to ${sel.size} question(s)</h3><div class="field"><label>Tags</label><input id="tIn" placeholder="e.g. Sports, Finals">${tagInputHint(data.tags)}</div>
+      <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="tOk">Add tag</button></div>`);
+    wireTagSuggest(m.el, $('#tIn')); setTimeout(() => $('#tIn').focus(), 30);
+    $('#tOk').onclick = async () => { if (!$('#tIn').value.trim()) return toast('Type a tag first.', 'error'); try { await call('POST', '/api/admin/bank/bulk', { ids: editable(), action: 'addTags', tags: $('#tIn').value }); m.close(); toast('Tags added.', 'success'); renderBank(); } catch (e) { toast(e.message, 'error'); } };
+  };
+  $('#bkUntag').onclick = () => {
+    const tags = [...new Set(data.questions.filter(q => sel.has(q.id)).flatMap(q => q.tags))];
+    if (!tags.length) return toast('The selected questions have no tags.', 'error');
+    const m = modal(`<h3>Remove a tag</h3><p class="muted small">From the ${sel.size} selected question(s):</p><div class="row" style="gap:6px">${tags.map(t => tagChip(t, false, 'data-rm')).join('')}</div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Cancel</button></div>`);
+    m.el.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { try { await call('POST', '/api/admin/bank/bulk', { ids: editable(), action: 'removeTag', tag: b.dataset.rm }); m.close(); toast(`Removed “${b.dataset.rm}”.`, 'success'); renderBank(); } catch (e) { toast(e.message, 'error'); } });
+  };
+  $('#bkDel').onclick = async () => {
+    const ids = editable();
+    if (!ids.length) return toast("You can't delete the selected questions (shared by the super admin).", 'error');
+    if (!(await confirmBox(`Delete ${ids.length} question(s)?`, 'They are removed from the bank permanently. Quizzes that already use them keep their copies.', { danger: true, okText: 'Delete' }))) return;
+    try { await call('POST', '/api/admin/bank/bulk', { ids, action: 'delete' }); toast('Deleted.', 'success'); renderBank(); } catch (e) { toast(e.message, 'error'); }
+  };
+  drawTags(); draw();
+}
+
+function bankEditDialog(q, tags, after) {
+  const isNew = !q;
+  const d = q ? JSON.parse(JSON.stringify(q)) : { text: '', options: ['', '', '', ''], answer: null, points: 1, explanation: '', tags: [], hall: isSuper() ? 'both' : admin.hall };
+  const m = modal(`<h3>${isNew ? '+ Add question to bank' : '✎ Edit bank question'}</h3>
+    <div class="field"><label>Question *</label><textarea id="bqText" rows="2" lang="en-GB" spellcheck="true">${esc(d.text)}</textarea></div>
+    <label class="small muted">Options (tick the correct one) *</label>
+    <div id="bqOpts"></div>
+    <button class="btn ghost sm" id="bqAddOpt" style="margin:6px 0 12px">+ Add option</button>
+    <div class="grid g2" style="gap:12px">
+      <div class="field" style="margin:0"><label>Tags</label><input id="bqTags" value="${esc(d.tags.join(', '))}" placeholder="e.g. Sports, History">${tagInputHint(tags)}</div>
+      <div class="field" style="margin:0"><label>Points</label><input id="bqPts" type="number" min="1" max="100" value="${d.points}"></div>
+    </div>
+    ${isSuper() ? `<div class="field" style="margin-top:12px"><label>Available to</label><select id="bqHall"><option value="both" ${d.hall === 'both' ? 'selected' : ''}>⚔ Both hall admins</option><option value="Angola" ${d.hall === 'Angola' ? 'selected' : ''}>Angola admin only</option><option value="Mozambique" ${d.hall === 'Mozambique' ? 'selected' : ''}>Mozambique admin only</option></select></div>` : ''}
+    <div class="field" style="margin-top:12px"><label>Explanation (optional)</label><textarea id="bqExp" rows="2">${esc(d.explanation || '')}</textarea></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="bqSave">${isNew ? 'Add to bank' : 'Save changes'}</button></div>`, { wide: true });
+  const drawOpts = () => {
+    $('#bqOpts').innerHTML = d.options.map((o, j) => `<div class="row" style="flex-wrap:nowrap;margin-top:6px"><input type="radio" name="bqAns" data-a="${j}" ${d.answer === j ? 'checked' : ''}><b style="width:18px">${letter(j)}</b><input data-o="${j}" value="${esc(o)}" style="flex:1">${d.options.length > 2 ? `<button class="icon-btn" data-x="${j}">✕</button>` : ''}</div>`).join('');
+    m.el.querySelectorAll('[data-o]').forEach(i => i.oninput = () => { d.options[+i.dataset.o] = i.value; });
+    m.el.querySelectorAll('[data-a]').forEach(r => r.onchange = () => { d.answer = +r.dataset.a; });
+    m.el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const j = +b.dataset.x; d.options.splice(j, 1); if (d.answer === j) d.answer = null; else if (d.answer > j) d.answer--; drawOpts(); });
+  };
+  drawOpts();
+  wireTagSuggest(m.el, $('#bqTags'));
+  $('#bqAddOpt').onclick = () => { if (d.options.length < 6) { d.options.push(''); drawOpts(); } };
+  $('#bqSave').onclick = async () => {
+    const body = { text: $('#bqText').value, options: d.options.map(o => o.trim()).filter(Boolean), answer: d.answer, points: $('#bqPts').value, explanation: $('#bqExp').value, tags: $('#bqTags').value, hall: $('#bqHall') ? $('#bqHall').value : undefined };
+    // keep the answer pointing at the same option after removing blanks
+    if (d.answer !== null) body.answer = d.options.slice(0, d.answer).filter(o => o.trim()).length;
+    if (d.answer === null || !String(d.options[d.answer] || '').trim()) return toast('Select the correct answer.', 'error');
+    try {
+      if (isNew) { const r = await call('POST', '/api/admin/bank', { questions: [body] }); if (!r.added.length) throw new Error(r.skipped[0]?.reason || 'Not added.'); }
+      else await call('PUT', `/api/admin/bank/${q.id}`, body);
+      m.close(); toast(isNew ? 'Added to the bank.' : 'Saved.', 'success'); after && after();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+}
+
+// Save a list of questions to the bank with tags (used by the bank import and the quiz editor)
+function saveToBankDialog(questions, tags, { title, onDone } = {}) {
+  const m = modal(`<h3>${title || `🏦 Save ${questions.length} question(s) to the bank`}</h3>
+    <p class="muted small">Questions that are already in the bank (same wording) are skipped automatically — their tags are updated instead.</p>
+    <div class="field"><label>Tags for these questions</label><input id="sbTags" placeholder="e.g. Sports, History">${tagInputHint(tags)}</div>
+    ${isSuper() ? `<div class="field"><label>Available to</label><select id="sbHall"><option value="both">⚔ Both hall admins</option><option value="Angola">Angola admin only</option><option value="Mozambique">Mozambique admin only</option></select></div>` : ''}
+    <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="sbOk">Save to bank</button></div>`);
+  wireTagSuggest(m.el, $('#sbTags')); setTimeout(() => $('#sbTags').focus(), 30);
+  $('#sbOk').onclick = async () => {
+    const btn = $('#sbOk'); setBusy(btn, true, 'Saving…');
+    try {
+      const r = await call('POST', '/api/admin/bank', { questions: questions.map(q => ({ ...q, options: q.options.filter(o => String(o).trim()) , answer: q.options.slice(0, q.answer).filter(o => String(o).trim()).length })), tags: $('#sbTags').value, hall: $('#sbHall') ? $('#sbHall').value : undefined });
+      m.close();
+      const dup = r.skipped.filter(s => s.id).length, bad = r.skipped.length - dup;
+      toast(`${r.added.length} added to the bank${dup ? `, ${dup} already there` : ''}${bad ? `, ${bad} skipped (incomplete)` : ''}.`, 'success', 5000);
+      onDone && onDone(r);
+    } catch (e) { setBusy(btn, false); toast(e.message, 'error'); }
+  };
+}
+
+function bankImportDialog(tags) {
+  const m = modal(`<h3>⬆️ Import questions into the bank</h3>
+    <p class="muted small">Upload a CSV (same format as quizzes — you can add a <b>tags</b> column) or paste questions as text. You'll choose tags on the next step.</p>
+    <div class="drop" id="bDrop"><div style="font-size:1.8rem">📄</div><b>Drop a CSV file here</b><div class="small">or click to choose a file</div></div>
+    <input type="file" id="bFile" accept=".csv,.txt,text/csv,text/plain" class="hidden">
+    <div class="field" style="margin-top:12px"><label>…or paste questions</label><textarea id="bPaste" rows="8" style="font-family:ui-monospace,Consolas,monospace;font-size:.85rem" placeholder="1. Who won the 2023 AFCON?\nA. Nigeria\nB. Côte d'Ivoire *\nC. Senegal\nTags: Sports"></textarea></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="bParse">Preview →</button></div>`, { wide: true });
+  const onParsed = (res, src) => { m.close(); previewImport(res, src, { bank: true, tags }); };
+  const drop = $('#bDrop'), file = $('#bFile');
+  drop.onclick = () => file.click();
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0], onParsed); };
+  file.onchange = () => { if (file.files[0]) readFile(file.files[0], onParsed); };
+  $('#bParse').onclick = () => {
+    const t = $('#bPaste').value;
+    if (!t.trim()) return toast('Paste some questions or choose a file.', 'error');
+    onParsed(/^question\s*,/i.test(t.trim().split('\n')[0]) ? importFromCSV(t) : importFromText(t), 'pasted text');
+  };
+}
+
+function randomQuizDialog(data, preTags) {
+  const chosen = new Set(preTags);
+  const m = modal(`<h3>🎲 Build a random quiz from the bank</h3>
+    <p class="muted small">Pick the tags and how many questions. Questions that have been used the least are picked first, so quizzes stay fresh.</p>
+    <label class="small muted">Tags (leave empty to use every tag)</label>
+    <div class="row" style="gap:6px;margin:6px 0 12px" id="rqTags">${data.tags.map(t => tagChip(t.tag, chosen.has(t.tag)).replace('</button>', ` <span class="dim">${t.count}</span></button>`)).join('') || '<span class="dim small">No tags yet</span>'}</div>
+    <div class="grid g2" style="gap:12px">
+      <div class="field" style="margin:0"><label>Questions in the quiz pool</label><input id="rqN" type="number" min="1" value="30"><div class="hint" id="rqAvail"></div></div>
+      <div class="field" style="margin:0"><label>Questions per occupant</label><input id="rqPer" type="number" min="0" value="20"><div class="hint">Each occupant gets this many, drawn from the pool. 0 = all.</div></div>
+    </div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="rqUnused"> Only questions never used in a quiz</label>
+    <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="rqGo">Create quiz →</button></div>`, { wide: true });
+  const pool = () => data.questions.filter(q => (!chosen.size || q.tags.some(t => chosen.has(t))) && (!$('#rqUnused').checked || !q.usedIn.length));
+  const upd = () => { const n = pool().length; $('#rqAvail').textContent = `${n} question${n === 1 ? '' : 's'} available with these filters`; };
+  m.el.querySelectorAll('#rqTags [data-tag]').forEach(b => b.onclick = () => { chosen.has(b.dataset.tag) ? chosen.delete(b.dataset.tag) : chosen.add(b.dataset.tag); b.classList.toggle('on'); upd(); });
+  $('#rqUnused').onchange = upd; upd();
+  $('#rqGo').onclick = () => {
+    const p = pool(), n = parseInt($('#rqN').value, 10) || 0, per = parseInt($('#rqPer').value, 10) || 0;
+    if (!p.length) return toast('No questions match. Choose other tags.', 'error');
+    if (n < 1) return toast('Enter how many questions you want.', 'error');
+    const picked = pickLeastUsed(p, n);
+    m.close();
+    pendingQuestions = picked.map(bankToQuiz);
+    pendingQuizSettings = { questionsPerAttempt: per > 0 && per < picked.length ? per : 0, title: chosen.size ? [...chosen].join(' & ') + ' Quiz' : '' };
+    if (picked.length < n) toast(`Only ${picked.length} questions were available, so the quiz has ${picked.length}.`, 'error', 6000);
+    Router.go('#/admin/new');
+  };
+}
+
+async function openBankPicker() {
+  let data;
+  try { data = await loadBank(); } catch (e) { return toast(e.message, 'error'); }
+  if (!data.questions.length) return modal(`<h3>🏦 The question bank is empty</h3><p class="muted">Add questions on the <b>Question Bank</b> page first, or click <b>Save these questions to bank</b> in any quiz.</p><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Close</button><a class="btn primary" href="#/admin/bank" data-close>Open question bank</a></div>`);
+  const inQuiz = new Set(editor.questions.map(q => q.bankId).filter(Boolean));
+  const inQuizText = new Set(editor.questions.map(q => q.text.trim().toLowerCase()));
+  const sel = new Set(), tags = new Set();
+  const m = modal(`<h3>🏦 Add from the question bank</h3>
+    <div class="row" style="gap:6px;margin:8px 0" id="pkTags">${data.tags.map(t => tagChip(t.tag, false)).join('')}</div>
+    <div class="row" style="gap:8px"><input id="pkSearch" placeholder="Search…" style="flex:1"><input id="pkN" type="number" min="1" placeholder="How many?" style="width:120px"><button class="btn sm" id="pkRand">🎲 Pick at random</button></div>
+    <div id="pkList" style="max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px 12px;margin-top:10px"></div>
+    <div class="spread" style="margin-top:14px"><span class="muted small" id="pkCount"></span><div class="row"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pkAdd">Add selected</button></div></div>`, { wide: true });
+  const avail = () => { const s = $('#pkSearch').value.toLowerCase(); return data.questions.filter(q => !inQuiz.has(q.id) && !inQuizText.has(q.text.trim().toLowerCase()) && (!tags.size || q.tags.some(t => tags.has(t))) && (!s || q.text.toLowerCase().includes(s))); };
+  const draw = () => {
+    const list = avail();
+    $('#pkList').innerHTML = list.length ? list.map(q => `<label class="check" style="display:flex;padding:9px 0;border-bottom:1px solid var(--border);align-items:flex-start;gap:10px"><input type="checkbox" data-pk="${q.id}" ${sel.has(q.id) ? 'checked' : ''}><span><b>${esc(q.text)}</b><br><span class="small">${tagsLine(q.tags)} <span class="dim">${q.usedIn.length ? `used in ${q.usedIn.length} quiz(zes)` : 'never used'}</span></span></span></label>`).join('') : '<p class="muted small" style="padding:10px 0">No more questions match (questions already in this quiz are hidden).</p>';
+    $$('[data-pk]').forEach(cb => cb.onchange = () => { cb.checked ? sel.add(cb.dataset.pk) : sel.delete(cb.dataset.pk); cnt(); });
+    cnt();
+  };
+  const cnt = () => { $('#pkCount').textContent = `${sel.size} selected · ${avail().length} available`; };
+  m.el.querySelectorAll('#pkTags [data-tag]').forEach(b => b.onclick = () => { tags.has(b.dataset.tag) ? tags.delete(b.dataset.tag) : tags.add(b.dataset.tag); b.classList.toggle('on'); draw(); });
+  $('#pkSearch').oninput = draw;
+  $('#pkRand').onclick = () => { const n = parseInt($('#pkN').value, 10); if (!n) return toast('Type how many questions to pick.', 'error'); sel.clear(); pickLeastUsed(avail(), n).forEach(q => sel.add(q.id)); draw(); };
+  $('#pkAdd').onclick = () => {
+    if (!sel.size) return toast('Select at least one question.', 'error');
+    const add = data.questions.filter(q => sel.has(q.id)).map(bankToQuiz);
+    editor.questions = editor.questions.concat(add); dirty = true; m.close(); renderQuestions();
+    toast(`${add.length} question(s) added from the bank.`, 'success');
+  };
+  draw();
+}
+
+/* -------------------------- CERTIFICATE VIEW -------------------------- */
+function showCertificate(c) { Certificates.open(c); }
+
+
+/* -------------------------- CERTIFICATE APPROVAL (v1.5.1) -------------------------- */
+const HALLS_LIST = ['Angola', 'Mozambique'];
+const HALL_IMG = { Angola: '/img/angola-emblem.png', Mozambique: '/img/mozambique.jpg' };
+const CERT_KIND_LABEL = { first: '🥇 Recognition · 1st', second: '🥈 Recognition · 2nd', third: '🥉 Recognition · 3rd', fourth: '🎖 Recognition · 4th', fifth: '🎖 Recognition · 5th', participation: '📜 Participation' };
+const apprChip = (h, ap) => ap && ap.valid ? `<span class="chip ok">✓ ${h}</span>` : ap ? `<span class="chip wait" title="Results changed after approval">↻ ${h} again</span>` : `<span class="chip">⏳ ${h}</span>`;
+function maybeTour() {
+  if (!admin || admin.tourSeen === Tour.VERSION || window.__adminTourShown) return;
+  window.__adminTourShown = true;
+  setTimeout(() => Tour.show('admin', { onDone: () => { admin.tourSeen = Tour.VERSION; call('POST', '/api/admin/tour-seen', { version: Tour.VERSION }).catch(() => {}); } }), 400);
+}
+async function renderCertificates() {
+  const main = shell('certificates');
+  let d;
+  try { d = await call('GET', '/api/admin/certificates'); } catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  main.innerHTML = `
+    <h1>🎓 Certificates</h1>
+    <p class="muted" style="margin-top:0">When a quiz closes, its certificates must be approved by <b>both</b> the Angola admin and the Mozambique admin before occupants can download them. The <b>top 5</b> get a Certificate of Recognition and everyone else gets a Certificate of Participation.${HALLS_LIST.includes(d.myHall) ? '' : ' <span class="gold">As super admin you can see the status and withhold certificates, but the approvals come from the two hall admins.</span>'}</p>
+    ${d.quizzes.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Quiz</th><th>Closed</th><th>Certificates</th><th>Approvals</th><th>Status</th><th></th></tr></thead>
+      <tbody>${d.quizzes.map(q => `<tr>
+        <td><b>${esc(q.title)}</b><div>${audienceTag(q.audience)}</div></td>
+        <td class="small">${q.endAt ? fmtDate(q.endAt) : '—'}</td>
+        <td><b>${q.recipients}</b> <span class="dim small">(${q.awards} recognition${q.withheld ? `, ${q.withheld} withheld` : ''})</span></td>
+        <td><div class="row" style="gap:6px">${HALLS_LIST.map(h => apprChip(h, q.approvals[h])).join('')}</div></td>
+        <td>${q.approved ? '<span class="badge open">Released</span>' : q.needsMe ? '<span class="badge upcoming">Needs your approval</span>' : '<span class="badge closed">Waiting</span>'}</td>
+        <td><a class="btn sm ${q.needsMe ? 'primary' : ''}" href="#/admin/certificates/${q.id}">${q.needsMe ? 'Review & approve' : 'Open'}</a></td></tr>`).join('')}
+      </tbody></table></div>`
+      : `<div class="card empty"><div class="big">🎓</div><h3>No certificates yet</h3><p>Certificates appear here after a quiz closes and has at least one submission.</p></div>`}`;
+}
+async function renderCertDetail(id) {
+  const main = shell('certificates');
+  let d;
+  try { d = await call('GET', `/api/admin/certificates/${id}`); } catch (e) { main.innerHTML = `<a href="#/admin/certificates" class="muted small">← All certificates</a><div class="error-box" style="margin-top:10px">${esc(e.message)}</div>`; return; }
+  const mine = HALLS_LIST.includes(d.myHall) ? d.myHall : null;
+  const myAp = mine && d.approvals[mine];
+  const active = d.rows.filter(r => !r.withheld);
+  main.innerHTML = `
+    <a href="#/admin/certificates" class="muted small">← All certificates</a>
+    <div class="spread" style="margin:6px 0 16px"><div><h1 style="margin-bottom:4px">🎓 ${esc(d.quiz.title)}</h1><div class="row muted small">${audienceTag(d.quiz.audience)} <span>Closed ${d.quiz.endAt ? fmtDate(d.quiz.endAt) : ''}</span> <span>· ${active.length} certificate${active.length === 1 ? '' : 's'}</span></div></div>
+      ${d.approved ? '<span class="badge open" style="font-size:.9rem">✓ Released to occupants</span>' : '<span class="badge upcoming" style="font-size:.9rem">⏳ Not released yet</span>'}</div>
+    ${!d.quiz.showLeaderboard ? `<div class="error-box" style="background:rgba(252,209,22,.08);border-color:rgba(252,209,22,.3);color:var(--gold)">This quiz has the leaderboard turned off, so there are no positions. Everyone gets a Certificate of Participation.</div>` : ''}
+    <div class="appr-grid" style="margin-bottom:16px">${HALLS_LIST.map(h => { const ap = d.approvals[h]; return `
+      <div class="appr ${ap && ap.valid ? 'ok' : ap ? 'stale' : ''}"><img src="${HALL_IMG[h]}" alt="" style="${h === 'Mozambique' ? 'object-fit:cover' : ''}">
+        <div><div class="muted small">${h.toUpperCase()} HALL ADMIN</div>
+        ${ap && ap.valid ? `<b style="color:#3fe0b5">✓ Approved</b><div class="dim small">by ${esc(ap.by)} · ${fmtDate(ap.at)}</div>` : ap ? `<b class="gold">↻ Needs approval again</b><div class="dim small">Results changed after ${esc(ap.by)} approved</div>` : `<b>⏳ Waiting for approval</b>`}</div></div>`; }).join('')}</div>
+    <div class="card tight" style="margin-bottom:16px"><div class="spread">
+      <div class="small muted" style="max-width:640px">${mine ? (myAp && myAp.valid ? `You approved this list for <b>${mine}</b>. ${d.approved ? 'Both halls have approved, so occupants can now download their certificates.' : `It will be released once the <b>${HALLS_LIST.find(h => h !== mine)}</b> admin also approves.`}` : `Check the names, positions and scores below. Untick anyone who should <b>not</b> get a certificate (e.g. cheating), then approve for <b>${mine}</b>.`) : 'Only the Angola and Mozambique hall admins can approve. You can withhold certificates, or remove a hall\u2019s approval if something needs to be checked again.'}</div>
+      <div class="row">${mine ? (myAp && myAp.valid ? `<button class="btn danger sm" id="unappr">Remove my approval</button>` : `<button class="btn primary" id="appr" ${active.length ? '' : 'disabled'}>✓ Approve for ${mine}</button>`) : HALLS_LIST.filter(h => d.approvals[h]).map(h => `<button class="btn danger sm" data-unh="${h}">Remove ${h} approval</button>`).join('')}</div>
+    </div></div>
+    ${d.rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Give</th><th>Position</th><th>Name</th><th>Matric no</th><th>Hall</th><th>Score</th><th>Certificate</th><th></th></tr></thead>
+      <tbody>${d.rows.map(r => `<tr class="${r.withheld ? 'withheld' : ''}">
+        <td><input type="checkbox" data-wh="${r.attemptId}" ${r.withheld ? '' : 'checked'} title="Untick to withhold this certificate"></td>
+        <td><b>${r.rank ? (r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : r.rank) : '—'}</b></td>
+        <td>${esc(r.name)}</td><td class="mono">${esc(r.matricNo)}</td><td>${hallTag(r.hall)}</td>
+        <td><b class="gold">${r.score}</b><span class="dim">/${r.total}</span> <span class="dim small">${r.pct}%</span></td>
+        <td>${r.withheld ? '<span class="dim">Withheld</span>' : CERT_KIND_LABEL[r.kind]}</td>
+        <td><button class="btn sm" data-prev="${r.attemptId}" title="Preview">👁 Preview</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="card empty">No submissions.</div>'}`;
+  if ($('#appr')) $('#appr').onclick = async () => {
+    const rec = active.filter(r => r.kind !== 'participation').length;
+    if (!(await confirmBox(`Approve for ${mine}?`, `You are approving <b>${active.length}</b> certificate(s): <b>${rec}</b> Certificate${rec === 1 ? '' : 's'} of Recognition and <b>${active.length - rec}</b> of Participation.${d.rows.length - active.length ? ` ${d.rows.length - active.length} withheld.` : ''}`, { okText: 'Approve' }))) return;
+    try { const r = await call('POST', `/api/admin/certificates/${id}/approve`, { hash: d.hash }); toast(r.approved ? '🎉 Both halls approved. Certificates are now released!' : 'Approved. Waiting for the other hall admin.', 'success', 5000); renderCertDetail(id); }
+    catch (e) { toast(e.message, 'error'); if (e.code === 'STALE' || /changed/.test(e.message)) renderCertDetail(id); }
+  };
+  if ($('#unappr')) $('#unappr').onclick = async () => {
+    if (!(await confirmBox('Remove your approval?', 'Certificates will be hidden from occupants again until both halls approve.', { danger: true, okText: 'Remove' }))) return;
+    try { await call('POST', `/api/admin/certificates/${id}/unapprove`); toast('Approval removed.', 'success'); renderCertDetail(id); } catch (e) { toast(e.message, 'error'); }
+  };
+  $$('[data-unh]').forEach(b => b.onclick = async () => {
+    if (!(await confirmBox(`Remove ${b.dataset.unh} approval?`, `The ${esc(b.dataset.unh)} admin will need to approve again.`, { danger: true, okText: 'Remove' }))) return;
+    try { await call('POST', `/api/admin/certificates/${id}/unapprove`, { hall: b.dataset.unh }); toast('Approval removed.', 'success'); renderCertDetail(id); } catch (e) { toast(e.message, 'error'); }
+  });
+  $$('[data-wh]').forEach(cb => cb.onchange = async () => {
+    const anyAp = HALLS_LIST.some(h => d.approvals[h] && d.approvals[h].valid);
+    if (anyAp && !(await confirmBox(cb.checked ? 'Give this certificate?' : 'Withhold this certificate?', 'Changing the list means <b>both halls must approve again</b>.', { okText: 'Continue' }))) { cb.checked = !cb.checked; return; }
+    try { await call('POST', `/api/admin/certificates/${id}/withhold`, { attemptId: cb.dataset.wh, withheld: !cb.checked }); renderCertDetail(id); } catch (e) { toast(e.message, 'error'); cb.checked = !cb.checked; }
+  });
+  $$('[data-prev]').forEach(b => b.onclick = async () => {
+    try { const { certificate } = await call('GET', `/api/admin/attempts/${b.dataset.prev}/certificate`); showCertificate(certificate); } catch (e) { toast(e.message, 'error'); }
+  });
 }
 
 /* -------------------------- OCCUPANTS -------------------------- */
@@ -1013,6 +1433,8 @@ async function route() {
   if (page === 'results' && id) return renderResults(id);
   if (page === 'occupants') return renderOccupants();
   if (page === 'suggestions') return renderSuggestions();
+  if (page === 'bank') return renderBank();
+  if (page === 'certificates') return id ? renderCertDetail(id) : renderCertificates();
   if (page === 'settings') return renderSettings();
   return renderDashboard();
 }

@@ -18,6 +18,7 @@ const COLLECTIONS = {
   quizzes: x => x.id,
   attempts: x => x.id,
   removed: x => x.matricNo,
+  bank: x => x.id,
 };
 const META_FIELDS = ['secret', 'dismissed', 'dictionary'];
 

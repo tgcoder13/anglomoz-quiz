@@ -12,7 +12,7 @@ const call = (m, u, b) => api(m, u, b, TK).catch(e => {
   throw e;
 });
 
-function logout(expired) {
+function logout(expired) { window.__occTourShown = false;
   const wasIn = !!Store.get(TK);
   Store.del(TK);
   me = null;
@@ -35,6 +35,7 @@ function renderNav() {
   if (!me) { nav.innerHTML = `<a class="btn ghost sm" href="#/">Home</a><a class="btn sm" href="#/admin">Admin</a>`; return; }
   nav.innerHTML = `
     <a class="btn ghost sm" href="#/occupant/dashboard">My Home</a>
+    <a class="btn ghost sm keep-sm" href="#/occupant/profile" title="My profile, badges & certificates">👤<span class="hide-sm"> Profile</span></a>
     <span class="hide-sm">${hallTag(me.hall)}</span>
     <button class="btn sm" id="logoutBtn">Log out</button>`;
   $('#logoutBtn').onclick = async () => {
@@ -157,6 +158,7 @@ async function renderDashboard() {
         <div class="muted small">Welcome back,</div>
         <h2 style="font-size:1.6rem;margin:2px 0 6px">${esc(me.fullName)}</h2>
         <div class="row small muted">${hallTag(me.hall)} <span>${esc(me.matricNo)}</span> <span>· ${esc(me.room)}</span></div>
+        <div class="row small" style="margin-top:8px;gap:8px" id="myBadges"></div>
       </div>
       <div class="my-stats" id="myStats"></div>
     </div>
@@ -175,6 +177,10 @@ async function renderDashboard() {
   $('#refreshBtn').onclick = renderDashboard;
   loadQuizList();
   loadHomeBoards();
+  if (me.tourSeen !== Tour.VERSION && !window.__occTourShown) {
+    window.__occTourShown = true;
+    setTimeout(() => { if (!quizState && $('#quizList')) Tour.show('occupant', { onDone: () => { me.tourSeen = Tour.VERSION; call('POST', '/api/occupant/tour-seen', { version: Tour.VERSION }).catch(() => {}); } }); }, 500);
+  }
 }
 
 async function loadQuizList() {
@@ -205,6 +211,7 @@ async function loadHomeBoards() {
       <div><b>${d.myRank.score}</b><span>points</span></div>
       <div><b>${d.myRank.quizzes}</b><span>quiz${d.myRank.quizzes === 1 ? '' : 'zes'}</span></div>`
     : `<div><b>—</b><span>No score yet</span></div>`;
+  if (d.badges && $('#myBadges')) $('#myBadges').innerHTML = `<a href="#/occupant/profile" class="row" style="gap:8px;color:inherit" title="See all badges">${d.badges.earned.length ? `<span class="mini-badges">${d.badges.earned.map(b => `<span title="${esc(b.name)}">${b.icon}</span>`).join('')}</span>` : '<span class="dim">🏅 No badges yet. Take a quiz to earn your first!</span>'}<span class="gold">${d.badges.earned.length}/${d.badges.total} badges →</span></a>`;
   // Hall standings
   const [A, M] = d.standings; const sum = (A.points + M.points) || 1;
   $('#standingsCard').innerHTML = `
@@ -276,7 +283,7 @@ function quizCard(q, now) {
     <div class="spread">${badge}<span class="row" style="gap:6px">${audienceTag(q.audience)}</span></div>
     <h3 style="margin:4px 0 0">${esc(q.title)}</h3>
     ${q.description ? `<p class="muted small" style="margin:0">${esc(q.description)}</p>` : ''}
-    <div class="meta"><span>⏱ ${q.timeLimit} min</span><span>❓ ${q.questionCount} questions</span><span>⭐ ${q.totalPoints} pts</span>${q.strictMode ? '<span title="Leaving the page submits the quiz">🔒 Strict</span>' : ''}</div>
+    <div class="meta"><span>⏱ ${q.timeLimit} min</span><span>❓ ${q.questionCount} questions${q.poolSize > q.questionCount ? ` <span class="dim" title="Everyone gets a different random set">(random from ${q.poolSize})</span>` : ''}</span><span>⭐ ${q.poolSize > q.questionCount ? '~' : ''}${q.totalPoints} pts</span>${q.strictMode ? '<span title="Leaving the page submits the quiz">🔒 Strict</span>' : ''}</div>
     ${info}
     <div class="actions">${action}</div>
   </div>`;
@@ -602,10 +609,115 @@ async function renderResult(attemptId) {
       <div class="row" style="justify-content:center;margin-top:22px">
         <a class="btn" href="#/occupant/dashboard">← My home</a>
         ${r.quiz.showLeaderboard ? `<a class="btn primary" href="#/occupant/leaderboard/${r.quiz.id}">🏆 Leaderboard</a>` : ''}
+        ${r.certStatus === 'approved' ? `<button class="btn" id="certBtn">🎓 My certificate</button>` : ''}
       </div>
+      ${r.certStatus && r.certStatus !== 'approved' && r.certStatus !== 'none' ? `<p class="small muted" style="margin-top:14px">🎓 ${esc(r.certMessage)}</p>` : ''}
+      ${r.newBadges && r.newBadges.length ? `<div style="max-width:520px;margin:20px auto 0;text-align:left"><div class="gold small" style="font-weight:700">🎉 New badge${r.newBadges.length > 1 ? 's' : ''} unlocked!</div>${r.newBadges.map(b => `<div class="new-badge"><span style="font-size:2rem">${b.icon}</span><div><b>${esc(b.name)}</b><div class="muted small">${esc(b.desc)}</div></div></div>`).join('')}</div>` : ''}
     </div>
     ${corrections}
   </div>`;
+  if ($('#certBtn')) $('#certBtn').onclick = () => openCertificate(attemptId);
+}
+async function openCertificate(attemptId) {
+  try { const { certificate } = await call('GET', `/api/occupant/attempts/${attemptId}/certificate`); Certificates.open(certificate); }
+  catch (e) { toast(e.message, 'error'); }
+}
+
+/* ---------------------------- PROFILE (v1.5) ---------------------------- */
+const certCell = h => h.certStatus === 'approved' ? `<button class="btn sm" data-cert="${h.attemptId}">${CERT_LABEL[h.certificate] || '📜 Certificate'}</button>` : h.certStatus === 'pending' ? '<span class="chip wait" title="Waiting for both hall admins to approve">⏳ Awaiting approval</span>' : h.certStatus === 'withheld' ? '<span class="dim small">Not issued</span>' : '<span class="dim small">⏳ After the quiz closes</span>';
+const CERT_LABEL = { first: '🥇 Recognition · 1st', second: '🥈 Recognition · 2nd', third: '🥉 Recognition · 3rd', fourth: '🎖 Recognition · 4th', fifth: '🎖 Recognition · 5th', merit: '📜 Participation', participation: '📜 Participation' };
+async function renderProfile() {
+  stopQuiz();
+  renderNav();
+  app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+  let d;
+  try { d = await call('GET', '/api/occupant/profile'); }
+  catch (e) { app.innerHTML = `<div class="container" style="padding:40px 0"><div class="card empty"><h3>${esc(e.message)}</h3><a class="btn" href="#/occupant/dashboard">Back</a></div></div>`; return; }
+  me = d.occupant;
+  const st = d.stats, earned = d.badges.filter(b => b.earned);
+  const initials = me.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  app.innerHTML = `<div class="container" style="max-width:1000px;padding:26px 0 60px">
+    <div class="spread"><a href="#/occupant/dashboard" class="muted small">← Back to my home</a><button class="btn ghost sm" id="tourBtn">✨ What's new</button></div>
+    <div class="card welcome ${esc(me.hall)}" style="margin-top:10px">
+      <div class="profile-head" style="flex:1">
+        <div class="avatar ${esc(me.hall)}">${esc(initials)}</div>
+        <div style="flex:1;min-width:220px">
+          <h1 style="margin:0 0 6px;font-size:1.7rem">${esc(me.fullName)}</h1>
+          <div class="row small muted">${hallTag(me.hall)} <span class="mono">${esc(me.matricNo)}</span> <span>· Room ${esc(me.room)}</span>${me.department ? `<span>· ${esc(me.department)}</span>` : ''}</div>
+          <div class="small" style="margin-top:8px">${st.hallRank ? `<b class="gold">#${st.hallRank}</b> <span class="muted">of ${st.hallSize} in ${esc(me.hall)} Hall</span>` : '<span class="muted">Not ranked yet</span>'} · <b>${earned.length}</b><span class="muted">/${d.badges.length} badges</span></div>
+        </div>
+        <img src="${HALL_LOGO[me.hall]}" alt="" style="width:86px;height:86px;border-radius:12px;${me.hall === 'Mozambique' ? 'object-fit:cover' : 'object-fit:contain'}">
+      </div>
+    </div>
+    <div class="grid g4" style="margin:16px 0">
+      <div class="card stat"><div class="v">${st.quizzes}</div><div class="l">Quizzes taken</div></div>
+      <div class="card stat"><div class="v gold">${st.points}</div><div class="l">Total points</div></div>
+      <div class="card stat"><div class="v">${st.avgPct}%</div><div class="l">Average score</div></div>
+      <div class="card stat"><div class="v">${st.accuracy}%</div><div class="l">Accuracy (${st.correct}/${st.questions})</div></div>
+    </div>
+    <div class="grid g3" style="margin-bottom:16px">
+      <div class="card stat"><div class="v">${st.bestRank ? '#' + st.bestRank : '—'}</div><div class="l">Best finish</div></div>
+      <div class="card stat"><div class="v">${st.wins}</div><div class="l">🥇 Wins</div></div>
+      <div class="card stat"><div class="v">${st.podiums}</div><div class="l">🏆 Top-3 finishes</div></div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="spread" style="margin-bottom:12px"><h2 style="margin:0">🏅 Badges</h2><span class="muted small">${earned.length} of ${d.badges.length} unlocked</span></div>
+      <div class="badge-grid">${d.badges.map(b => `<div class="badge-card ${b.earned ? 'earned' : 'locked'}" title="${esc(b.desc)}">
+        <div class="ico">${b.icon}</div><div class="nm">${esc(b.name)}</div><div class="ds">${esc(b.desc)}</div>
+        <div class="small" style="margin-top:6px">${b.earned ? `<span class="gold">✓ ${b.id === 'hero' ? 'Current' : 'Earned ' + fmtDate(b.earnedAt).split(',')[0]}</span>` : b.progress ? `<span class="dim">${b.progress}</span>` : '<span class="dim">🔒 Locked</span>'}</div>
+      </div>`).join('')}</div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <h2 style="margin:0 0 12px">🎓 My quizzes &amp; certificates</h2>
+      ${d.history.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Quiz</th><th>Score</th><th class="hide-sm">Correct</th><th>Position</th><th class="hide-sm">Date</th><th class="hide-sm">Certificate</th></tr></thead>
+        <tbody>${d.history.map(h => `<tr>
+          <td><b>${esc(h.title)}</b><div>${audienceTag(h.audience)}</div><div class="show-sm" style="margin-top:6px">${certCell(h)}</div></td>
+          <td><b class="gold">${h.score}</b><span class="dim">/${h.total}</span> <span class="dim small">(${h.pct}%)</span></td>
+          <td class="hide-sm">${h.correct}/${h.questionCount}</td>
+          <td>${h.rank ? `${h.rank <= 3 ? ['🥇', '🥈', '🥉'][h.rank - 1] : '#' + h.rank} <span class="dim small">of ${h.participants}${h.final ? '' : ' (so far)'}</span>` : '<span class="dim">—</span>'}</td>
+          <td class="small hide-sm">${fmtDate(h.submittedAt)}</td>
+          <td class="hide-sm">${certCell(h)}</td></tr>`).join('')}
+        </tbody></table></div>
+        <p class="dim small" style="margin:10px 0 0">Positions 1st to 5th get a <b>Certificate of Recognition</b>, and everyone else gets a <b>Certificate of Participation</b>. Certificates are released after the quiz closes and <b>both the Angola and Mozambique admins approve them</b>.</p>`
+        : `<div class="empty small" style="padding:20px">You haven't taken any quiz yet. Your certificates will appear here.</div>`}
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>✏️ Edit my details</h3>
+        <form id="pf" style="margin-top:12px">
+          <div class="field"><label>Room number / block *</label><input id="pRoom" value="${esc(me.room || '')}" maxlength="30"></div>
+          <div class="field"><label>Department</label><input id="pDept" value="${esc(me.department || '')}" maxlength="100"></div>
+          <div class="field"><label>Phone</label><input id="pPhone" value="${esc(me.phone || '')}" maxlength="20"></div>
+          <div class="field"><label>Email</label><input id="pEmail" type="email" value="${esc(me.email || '')}" maxlength="120"></div>
+          <div class="hint" style="margin:-4px 0 12px">Your name, matric number and hall can only be changed by an admin.</div>
+          <button class="btn primary" type="submit">Save details</button>
+        </form></div>
+      <div class="card"><h3>🔑 Change password</h3>
+        <form id="pw" style="margin-top:12px">
+          <div class="field"><label>Current password</label><input id="pwOld" type="password" autocomplete="current-password"></div>
+          <div class="field"><label>New password</label><input id="pwNew" type="password" autocomplete="new-password" minlength="6"></div>
+          <div class="field"><label>Repeat new password</label><input id="pwNew2" type="password" autocomplete="new-password"></div>
+          <button class="btn" type="submit">Change password</button>
+        </form></div>
+    </div>
+  </div>`;
+  $$('[data-cert]').forEach(b => b.onclick = () => openCertificate(b.dataset.cert));
+  $('#tourBtn').onclick = () => Tour.show('occupant');
+  $('#pf').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.submitter || $('#pf button'); setBusy(btn, true, 'Saving…');
+    try { const r = await call('PATCH', '/api/occupant/profile', { room: $('#pRoom').value, department: $('#pDept').value, phone: $('#pPhone').value, email: $('#pEmail').value }); me = r.occupant; toast('Details saved.', 'success'); }
+    catch (err) { toast(err.message, 'error'); }
+    setBusy(btn, false);
+  };
+  $('#pw').onsubmit = async e => {
+    e.preventDefault();
+    if ($('#pwNew').value !== $('#pwNew2').value) return toast('The new passwords do not match.', 'error');
+    const btn = e.submitter || $('#pw button'); setBusy(btn, true, 'Saving…');
+    try { await call('POST', '/api/occupant/password', { currentPassword: $('#pwOld').value, newPassword: $('#pwNew').value }); toast('Password changed.', 'success'); $('#pw').reset(); }
+    catch (err) { toast(err.message, 'error'); }
+    setBusy(btn, false);
+  };
 }
 
 /* ------------------------- LEADERBOARD (full page) ------------------------- */
@@ -651,6 +763,7 @@ async function route() {
   if (page === 'quiz' && id) return renderQuiz(id);
   if (page === 'result' && id) return renderResult(id);
   if (page === 'leaderboard' && id) return renderLeaderboard(id);
+  if (page === 'profile') return renderProfile();
   return renderDashboard();
 }
 // Asked by the main router before leaving the current view

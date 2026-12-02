@@ -12,6 +12,32 @@ A quiz competition website with two portals:
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 1.5
+
+**For occupants**
+- **Profile page** (👤 Profile in the top bar): stats (quizzes, points, average, accuracy, best finish, wins), editable room/department/phone/email, and change password.
+- **11 badges**: First Steps, Sharp Mind (80%+), Perfect Score, Speedster, On Fire (3 in a row), Podium Finish, Champion, Regular (5 quizzes), Veteran (10), Fair Play, Hall Hero. New badges pop up on the result page.
+- **Certificates** with both hall logos: **Certificate of Recognition** for 1st to 5th place and **Certificate of Participation** for everyone else.
+- **Approval by both halls:** after a quiz closes, the certificates stay hidden until the **Angola admin AND the Mozambique admin** both approve the list on the admin **🎓 Certificates** page. Admins can untick (withhold) anyone. If scores or positions change after approval (answer key edited, attempt reset, certificate withheld), the approval is cancelled automatically and both must approve again. The super admin can see the status, withhold, and remove approvals, but cannot approve. Admin previews carry a "PREVIEW – NOT YET APPROVED" watermark. Only approved certificates pass *Verify a certificate*.
+- **"What's new" tutorial:** a popup walks through each new feature one slide at a time (Next/Back, dots, swipe on phones, Skip). It shows once per account (remembered on the server, so it works on any device). Replay it from *Profile → ✨ What's new* (occupants) or *✨ What's new* in the sidebar (admins). Download as an image or print / save as PDF. Each has an ID that anyone can check from the home page (footer → *Verify a certificate*). Admins can open any occupant's certificate from the Results page (🎓).
+
+**For quiz creators**
+- **Questions per occupant**: upload a pool (e.g. 60) and choose how many each person gets (All / 10 / 20 / 30 / any number).
+- **Minimal repetition**: each person's questions are chosen to (1) avoid what their roommates already got (room numbers like "A12", "a 12" and "A-12" count as the same room), (2) spread unavoidable overlap evenly, (3) avoid questions they saw in earlier quizzes, (4) use every question about equally. Tip: a pool 3× the per-person number gives the best variety.
+- **Hard shuffle** (on by default) for everyone, not just roommates. It uses a cryptographically secure shuffle (Fisher–Yates with crypto.randomInt) and weighs how close two people are: roommates ×10, started within 20 minutes ×5, same department ×3, anyone else ×1.
+  - *Order:* a question two close people share is put at a different number for each.
+  - *Options:* the correct answer is moved to the letter that close people had least for that question, and correct letters are balanced inside each quiz (no "all C").
+  - *Safe:* "All/None of the above" stays last; questions whose options mention letters ("Both A and B") are never shuffled.
+  - Test (40 people, 20 of 50 questions): same question at the same number, 305 pairs with plain random vs **1** with hard shuffle; roommates had the same answer letter on a shared question **0** times (36 with plain random).
+- The Results page shows a **Question variety** card (how often each question was given and how many questions roommates shared).
+
+**Question bank & tags** (🏦 in the admin sidebar)
+- Keep reusable questions with tags such as Sports, History, Round 1. Import CSV (optional `tags` column) or pasted text (optional `Tags: Sports` line), or add one by one.
+- Filter by tag, search, bulk-tag, delete, and create a quiz from selected questions.
+- **Build a random quiz**: pick tags + how many; least-used questions are picked first.
+- In the quiz editor: *Add from question bank* and *Save these questions to bank*.
+- Hall admins see their own hall's bank plus questions the super admin shares with both halls.
+
 ## Run it
 
 Requires **Node.js 18+**.
@@ -34,6 +60,9 @@ Each admin can change their own password in **Admin → Settings**, and add/remo
 
 
 ## Putting it online
+
+Already online and want to update? See **UPDATE-GUIDE.md**.
+
 See **[DEPLOY-GUIDE.md](DEPLOY-GUIDE.md)** for step-by-step instructions using free hosting: Render (website), MongoDB Atlas (database) and cron-job.org (keeps it awake).
 
 - Set the environment variable `MONGODB_URI` and the site stores everything in MongoDB. Without it, it uses `data/db.json` (fine on your own computer, but wiped on hosts like Render).

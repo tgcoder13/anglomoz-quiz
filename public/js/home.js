@@ -87,7 +87,7 @@ const LANDING = `
 <footer>
   <div class="container spread">
     <span>© ${new Date().getFullYear()} AngloMoz Quiz Competition · Angola Hall &amp; Mozambique Hall of Residence</span>
-    <span><a href="#/occupant">Occupants</a> · <a href="#/admin">Admin</a></span>
+    <span><a href="javascript:void 0" id="verifyLink">🎓 Verify a certificate</a> · <a href="#/occupant">Occupants</a> · <a href="#/admin">Admin</a></span>
   </div>
 </footer>
 `;
@@ -96,6 +96,19 @@ async function route() {
   nav.innerHTML = `<a class="btn ghost sm" href="#/occupant">Occupant Portal</a><a class="btn sm" href="#/admin">Admin</a>`;
   const app = $('#app');
   app.innerHTML = LANDING;
+  $('#verifyLink').onclick = () => {
+    const m = modal(`<h3>🎓 Verify a certificate</h3><p class="muted small">Enter the Certificate ID printed at the bottom of an AngloMoz certificate.</p>
+      <div class="row" style="flex-wrap:nowrap"><input id="vCode" placeholder="AMZ-XXXXXXXX" style="flex:1;text-transform:uppercase"><button class="btn primary" id="vGo">Check</button></div><div id="vOut" style="margin-top:14px"></div>`);
+    setTimeout(() => $('#vCode').focus(), 30);
+    const go = async () => {
+      const code = $('#vCode').value.trim(); if (!code) return;
+      try {
+        const { certificate: c } = await api('GET', '/api/public/verify/' + encodeURIComponent(code));
+        $('#vOut').innerHTML = `<div class="card tight" style="border-color:rgba(63,224,181,.5)"><b style="color:#3fe0b5">✅ Genuine certificate</b><div style="margin-top:8px"><b>${esc(c.name)}</b> · ${hallTag(c.hall)}</div><div class="muted small" style="margin-top:4px">${esc(Certificates.KIND[c.kind]?.title || '')} — “${esc(c.quizTitle)}”<br>Score ${c.score}/${c.total} (${c.pct}%)${c.rank ? ` · Position ${c.rank} of ${c.participants}` : ''} · ${fmtDate(c.date)}</div></div>`;
+      } catch (e) { $('#vOut').innerHTML = `<div class="error-box">❌ ${esc(e.message)}</div>`; }
+    };
+    $('#vGo').onclick = go; $('#vCode').onkeydown = e => { if (e.key === 'Enter') go(); };
+  };
   try {
     const d = await api('GET', '/api/public/overview');
     if (!document.getElementById('scoreboard')) return; // navigated away

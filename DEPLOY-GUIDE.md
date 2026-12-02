@@ -151,6 +151,9 @@ The online site starts empty, apart from the three admin accounts. To copy data 
 
 ## Looking after the site
 
+> **Updating to a new version?** Follow **UPDATE-GUIDE.md**: you only re-upload the files to GitHub, and your data stays in MongoDB.
+
+
 **Make a weekly backup.**
 Go to **Settings → Download backup** as Twingod and keep the files in Google Drive. The free database doesn't make backups for you.
 

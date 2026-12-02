@@ -1,0 +1,50 @@
+{
+  "secret": "5bc43a18e76c24c36a3c250dbfa36782301116236af0e2b1c7250b66f97f164d",
+  "admins": [
+    {
+      "id": "adm_ef87705b488224a3",
+      "username": "ANG/26/27/002",
+      "salt": "357842f533e23756252ee16be16771da",
+      "hash": "c926e124e7d74f55e63566608edf4c571b994dc37de632b20cc87ee5fcdabe416d7273a3aaa193201b492d84f977890566abf8f35a833527db410f35f220470a",
+      "createdAt": "2026-12-01T21:32:08.542Z",
+      "hall": "Angola"
+    },
+    {
+      "id": "adm_3c4b1a46748523a1",
+      "username": "MOZ/20/27/002",
+      "salt": "a9a9f57e6cb95400d2de10b1bd9c819e",
+      "hash": "597bf1e418915cd0da8a75fa7b84a2bfd396884ab2e0ace2437c9367adf0be273a83df542f7775db3dd92373bc2c541aab9be0893641f8e12947c236b9f08ccc",
+      "createdAt": "2026-12-01T21:32:08.542Z",
+      "hall": "Mozambique"
+    },
+    {
+      "id": "adm_ba15c7ad47df0f65",
+      "username": "Twingod",
+      "salt": "e5540ad1d1437fab32f9dcce9f1832f1",
+      "hash": "45ef4668b90e430a315df53311735a543e07d5f3216fbef5971c2089eb1dc17dda451b9438327c1795c74fad250399984727ef9cec5b720e04a64a6aa3730be0",
+      "createdAt": "2026-12-01T21:32:08.542Z",
+      "hall": "all"
+    }
+  ],
+  "occupants": [
+    {
+      "id": "occ_1020a6a07616ce0f",
+      "fullName": "raheemat",
+      "matricNo": "ANG/267/002",
+      "hall": "Mozambique",
+      "room": "04042006",
+      "phone": "08133083653",
+      "email": "",
+      "department": "LAW",
+      "salt": "0d4f8a97d06d42fdc2b2a7680cea4726",
+      "hash": "2e38d62bb646ed807b9e49db2fdde1db4792fffe49fa137670b4b5a67e51c092778488938081daeb047730553550656fa54577820f992c72b7871e270946e0b1",
+      "createdAt": "2026-12-01T21:42:50.469Z"
+    }
+  ],
+  "quizzes": [],
+  "attempts": [],
+  "removed": [],
+  "dismissed": {},
+  "dictionary": [],
+  "bank": []
+}

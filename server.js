@@ -86,7 +86,10 @@ function migrate(d) {
     if (!q.answerMode) { q.answerMode = q.showAnswers === false ? 'hidden' : 'after_close'; delete q.showAnswers; changed = true; }
     if (q.strictMode === undefined) { q.strictMode = true; changed = true; }
     if (q.shareQuestions === undefined) { q.shareQuestions = true; changed = true; }
+    if (q.questionsPerAttempt === undefined) { q.questionsPerAttempt = 0; changed = true; }   // 0 = everyone gets every question
+    if (q.shuffleOptions === undefined) { q.shuffleOptions = false; changed = true; }
   }
+  if (!Array.isArray(d.bank)) { d.bank = []; changed = true; }                // question bank
   if (!Array.isArray(d.removed)) { d.removed = []; changed = true; }          // deleted occupants (blocked from signing up again)
   if (!d.dismissed || typeof d.dismissed !== 'object') { d.dismissed = {}; changed = true; } // dismissed suggestions per hall
   if (!Array.isArray(d.dictionary)) { d.dictionary = []; changed = true; }    // words the English checker should accept
@@ -146,6 +149,179 @@ function quizStatus(q, now = Date.now()) {
   return 'open';
 }
 const totalPoints = q => q.questions.reduce((s, x) => s + (Number(x.points) || 1), 0);
+const normText = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normRoom = r => String(r || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// How many questions each person gets (a random draw from the pool when the admin set a limit)
+const perPerson = q => (q.questionsPerAttempt > 0 && q.questionsPerAttempt < q.questions.length ? q.questionsPerAttempt : q.questions.length);
+const estPoints = q => (perPerson(q) === q.questions.length ? totalPoints(q) : Math.round((totalPoints(q) / q.questions.length) * perPerson(q)));
+// The questions that belong to an attempt, in the order the occupant sees them
+function attemptQuestionIds(a, quiz) {
+  const exists = new Set(quiz.questions.map(q => q.id));
+  const base = (a.order || []).filter(id => exists.has(id));
+  if (a.subset) return base;
+  const inBase = new Set(base);
+  return base.concat(quiz.questions.map(q => q.id).filter(id => !inBase.has(id)));
+}
+// Option order shown to this occupant (array of original option indexes)
+function optionPerm(a, q) {
+  const p = a.optionOrders && a.optionOrders[q.id];
+  if (Array.isArray(p) && p.length === q.options.length && new Set(p).size === p.length && p.every(i => i >= 0 && i < q.options.length)) return p;
+  return q.options.map((_, i) => i);
+}
+/* ===================== HARD SHUFFLE (v1.5.1) =====================
+   Every occupant gets a different quiz. For each new attempt we look at everyone who already
+   started this quiz and weigh how "close" they are to the new person:
+     roommates (same hall + room)  -> 10   (they sit together)
+     started within 20 minutes     ->  5   (likely taking it side by side right now)
+     same department, same hall    ->  3   (classmates who study / sit together)
+     anyone else                   ->  1
+   Then:
+     1. WHICH questions  - least overlap with close people (roommates first), not seen in earlier quizzes,
+                           and every question used about equally.
+     2. ORDER            - a question shared with someone close is moved to a different position
+                           (no "we both had it as number 5").
+     3. OPTIONS          - the correct answer is moved to the letter (A/B/C/D) used least for that question
+                           by close people, and the letters of correct answers are balanced inside each
+                           quiz (no "all C"). "All/None of the above" stays last; questions whose options
+                           mention letters ("Both A and B") are never shuffled, so they stay correct.
+   All randomness uses crypto.randomInt (cryptographically secure Fisher–Yates). */
+const rnd = () => crypto.randomInt(1 << 30) / (1 << 30);
+const PIN_OPT_RE = /^\s*(all|none|any|both|neither)\s+(of\s+)?(the\s+)?(above|below|these|options|answers)\b/i;
+const LETTER_REF_RE = /\b(?:options?\s+)?[A-F]\s*(?:,|and|&|or)\s*(?:options?\s+)?[A-F]\b|\b(?:only|options?)\s+[A-F]\b/;
+function optionRules(q) {
+  if (q.options.some(o => LETTER_REF_RE.test(o))) return { fixed: true, pinned: [] };
+  return { fixed: false, pinned: q.options.map((o, i) => (PIN_OPT_RE.test(o) ? i : -1)).filter(i => i >= 0) };
+}
+function closeness(me, other, otherStarted, nowMs) {
+  if (!other) return { room: false, w: 1 };
+  const room = !!(normRoom(me.room) && other.hall === me.hall && normRoom(other.room) === normRoom(me.room));
+  let w = 1;
+  if (room) w = 10;
+  else if (Math.abs(nowMs - new Date(otherStarted).getTime()) < 20 * 60 * 1000) w = 5;
+  else if (me.department && other.department && other.hall === me.hall && normText(other.department) === normText(me.department)) w = 3;
+  return { room, w };
+}
+function drawQuestions(quiz, occupant) {
+  const nowMs = Date.now();
+  const ids = quiz.questions.map(q => q.id);
+  const qById = Object.fromEntries(quiz.questions.map(q => [q.id, q]));
+  const n = perPerson(quiz);
+  const subset = n < ids.length;
+
+  // Everyone who already started this quiz, with how close they are to this occupant
+  const others = [];
+  for (const a of db.attempts) {
+    if (a.quizId !== quiz.id || a.occupantId === occupant.id) continue;
+    const o = db.occupants.find(x => x.id === a.occupantId);
+    const c = closeness(occupant, o, a.startedAt, nowMs);
+    const list = attemptQuestionIds(a, quiz);
+    others.push({ a, ...c, list, set: new Set(list), shared: 0 });
+  }
+
+  // ---------- 1. WHICH questions ----------
+  let picked;
+  if (!subset) picked = ids.slice();
+  else {
+    const keyOf = q => q.bankId || normText(q.text);
+    const seen = new Set();
+    for (const a of db.attempts) {
+      if (a.occupantId !== occupant.id || a.quizId === quiz.id) continue;
+      const q2 = db.quizzes.find(x => x.id === a.quizId); if (!q2) continue;
+      const byId = Object.fromEntries(q2.questions.map(x => [x.id, x]));
+      for (const id of attemptQuestionIds(a, q2)) if (byId[id]) seen.add(keyOf(byId[id]));
+    }
+    const served = {};
+    others.forEach(x => x.list.forEach(id => { served[id] = (served[id] || 0) + 1; }));
+    const holders = {}; // question id -> attempts (others) that contain it
+    others.forEach(x => x.list.forEach(id => (holders[id] || (holders[id] = [])).push(x)));
+    const pool = quiz.questions.map(q => ({ id: q.id, seen: seen.has(keyOf(q)) ? 1 : 0, served: served[q.id] || 0, r: rnd() }));
+    picked = [];
+    while (picked.length < n && pool.length) {
+      let best = -1, bc = null;
+      for (let k = 0; k < pool.length; k++) {
+        const c = pool[k];
+        let room = 0, near = 0;
+        for (const h of holders[c.id] || []) { const sq = (h.shared + 1) * (h.shared + 1); if (h.room) room += sq; else near += h.w * sq; }
+        const cost = [room, c.seen, near, c.served, c.r];
+        if (!bc || lexLess(cost, bc)) { best = k; bc = cost; }
+      }
+      const c = pool.splice(best, 1)[0];
+      for (const h of holders[c.id] || []) h.shared++;
+      picked.push(c.id);
+    }
+  }
+
+  // ---------- 2. ORDER ----------
+  let order;
+  if (!quiz.shuffleQuestions) order = ids.filter(id => picked.includes(id));
+  else {
+    const posCost = {}; // qid -> {position: weight}
+    others.forEach(x => x.list.forEach((id, pos) => { const m = posCost[id] || (posCost[id] = {}); m[pos] = (m[pos] || 0) + x.w * x.w; }));
+    const pc = (id, pos) => (posCost[id] && posCost[id][pos]) || 0;
+    order = shuffle(picked);
+    const L = order.length, tries = Math.min(20000, L * L * 8);
+    for (let t = 0; t < tries && L > 1; t++) {
+      const i = crypto.randomInt(L), j = crypto.randomInt(L);
+      if (i === j) continue;
+      const d = pc(order[i], j) + pc(order[j], i) - pc(order[i], i) - pc(order[j], j);
+      if (d < 0 || (d === 0 && rnd() < 0.5)) [order[i], order[j]] = [order[j], order[i]];
+    }
+  }
+
+  // ---------- 3. OPTIONS ----------
+  let optionOrders;
+  if (quiz.shuffleOptions) {
+    optionOrders = {};
+    const letterUse = {}; // correct-answer positions used so far in THIS attempt
+    for (const id of order) {
+      const q = qById[id], k = q.options.length;
+      const rules = optionRules(q);
+      if (rules.fixed) { optionOrders[id] = q.options.map((_, i) => i); continue; }
+      const pinned = new Set(rules.pinned);
+      const freePos = [...Array(k).keys()].filter(p => !pinned.has(p));
+      const freeOpts = freePos.slice(); // same index set: pinned options keep their own position
+      // How close people saw this question's options
+      const theirPerms = [];
+      const ansPosCost = Array(k).fill(0);
+      for (const x of others) {
+        if (!x.set.has(id)) continue;
+        const p = optionPerm(x.a, q);
+        theirPerms.push({ p, w: x.w });
+        ansPosCost[p.indexOf(q.answer)] += x.w * x.w;
+      }
+      const build = ansPos => {
+        const perm = Array(k);
+        pinned.forEach(p => { perm[p] = p; });
+        let restPos = freePos, restOpts = freeOpts;
+        if (ansPos !== null) { perm[ansPos] = q.answer; restPos = freePos.filter(p => p !== ansPos); restOpts = freeOpts.filter(o => o !== q.answer); }
+        const sh = shuffle(restOpts);
+        restPos.forEach((p, i) => { perm[p] = sh[i]; });
+        return perm;
+      };
+      let ansPos = null;
+      if (!pinned.has(q.answer) && freePos.length > 1) {
+        let bc = null;
+        for (const p of freePos) {
+          const cost = [ansPosCost[p] + (letterUse[p] || 0) * 2, rnd()];
+          if (!bc || lexLess(cost, bc)) { bc = cost; ansPos = p; }
+        }
+      }
+      // try several random fillings, keep the one least similar to close people's
+      let best = null, bestCost = Infinity;
+      for (let t = 0; t < 8; t++) {
+        const perm = build(ansPos);
+        let cost = 0;
+        for (const tp of theirPerms) { let same = 0; for (let i = 0; i < k; i++) if (tp.p[i] === perm[i]) same++; cost += tp.w * same; }
+        if (cost < bestCost) { best = perm; bestCost = cost; }
+      }
+      optionOrders[id] = best;
+      const shown = best.indexOf(q.answer);
+      letterUse[shown] = (letterUse[shown] || 0) + 1;
+    }
+  }
+  return { order, subset, optionOrders };
+}
+function lexLess(a, b) { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return true; if (a[i] > b[i]) return false; } return false; }
 const occupantCanSee = (o, q) => q.published && (q.audience === 'both' || q.audience === o.hall);
 const adminCanSeeQuiz = (a, q) => a.hall === 'all' || q.audience === a.hall;
 const adminCanSeeOccupant = (a, o) => a.hall === 'all' || o.hall === a.hall;
@@ -158,15 +334,18 @@ function publicOccupant(o) {
   const { salt, hash, ...rest } = o;
   return rest;
 }
-const publicAdmin = a => ({ id: a.id, username: a.username, hall: a.hall, createdAt: a.createdAt });
+const publicAdmin = a => ({ id: a.id, username: a.username, hall: a.hall, createdAt: a.createdAt, tourSeen: a.tourSeen || null });
 
 function scoreAttempt(attempt, quiz) {
-  let score = 0, correct = 0;
-  for (const q of quiz.questions) {
-    const ans = attempt.answers[q.id];
-    if (ans !== undefined && ans !== null && Number(ans) === Number(q.answer)) { score += Number(q.points) || 1; correct++; }
+  const byId = Object.fromEntries(quiz.questions.map(q => [q.id, q]));
+  const ids = attemptQuestionIds(attempt, quiz);
+  let score = 0, correct = 0, total = 0;
+  for (const id of ids) {
+    const q = byId[id], pts = Number(q.points) || 1, ans = attempt.answers[id];
+    total += pts;
+    if (ans !== undefined && ans !== null && Number(ans) === Number(q.answer)) { score += pts; correct++; }
   }
-  return { score, correct, total: totalPoints(quiz), questionCount: quiz.questions.length };
+  return { score, correct, total, questionCount: ids.length };
 }
 function finalize(attempt, quiz, now = Date.now(), reason = 'submitted') {
   if (attempt.submittedAt) return attempt;
@@ -218,17 +397,22 @@ function sanitizeQuizInput(body, admin) {
       text, options, answer,
       explanation: clean(q.explanation, 1000),
       points: Math.max(1, Math.min(100, parseInt(q.points, 10) || 1)),
+      ...(q.bankId && /^bq_[a-f0-9]+$/.test(q.bankId) ? { bankId: q.bankId } : {}),
       ...(q.origin && typeof q.origin === 'object' ? { origin: { questionId: clean(q.origin.questionId, 40), quizId: clean(q.origin.quizId, 40), hall: clean(q.origin.hall, 20), title: clean(q.origin.title, 150) } } : {}),
     };
   });
+  let questionsPerAttempt = Math.max(0, parseInt(body.questionsPerAttempt, 10) || 0);
+  if (questionsPerAttempt > questions.length && questions.length) errors.push(`You set ${questionsPerAttempt} questions per person, but the quiz only has ${questions.length}. Add more questions or lower the number.`);
+  if (questionsPerAttempt >= questions.length) questionsPerAttempt = 0;
   return {
     errors,
     data: {
       title, description: clean(body.description, 1000), timeLimit,
+      questionsPerAttempt, shuffleOptions: body.shuffleOptions !== false,
       startAt: startAt ? startAt.toISOString() : null,
       endAt: endAt ? endAt.toISOString() : null,
       audience, answerMode,
-      shuffleQuestions: !!body.shuffleQuestions,
+      shuffleQuestions: body.shuffleQuestions !== false,
       strictMode: body.strictMode !== false,
       shareQuestions: body.shareQuestions !== false,
       showLeaderboard: body.showLeaderboard !== false,
@@ -260,6 +444,19 @@ function leaderboardFor(quiz) {
   });
   return { rows, halls };
 }
+// Overall ranking of the occupants of one hall (all quizzes that hall can see and that count)
+function hallRanking(hall) {
+  const countedIds = new Set(db.quizzes.filter(q => q.published && q.showLeaderboard && (q.audience === 'both' || q.audience === hall)).map(q => q.id));
+  const totals = {};
+  for (const a of db.attempts) {
+    if (!a.submittedAt || !countedIds.has(a.quizId)) continue;
+    const o = db.occupants.find(x => x.id === a.occupantId);
+    if (!o || o.hall !== hall) continue;
+    const t = totals[o.id] || (totals[o.id] = { occupantId: o.id, name: o.fullName, hall: o.hall, score: 0, total: 0, quizzes: 0, timeTakenSec: 0 });
+    t.score += a.score; t.total += a.total; t.quizzes++; t.timeTakenSec += a.timeTakenSec || 0;
+  }
+  return rankRows(Object.values(totals));
+}
 // Overall hall standings across all published quizzes that count towards standings
 function hallStandings() {
   const st = HALLS.map(h => ({ hall: h, occupants: db.occupants.filter(o => o.hall === h).length, points: 0, participants: 0, possible: 0 }));
@@ -287,7 +484,7 @@ app.post('/api/admin/restore', express.json({ limit: '60mb' }), (req, res, next)
   if (!d || !['admins', 'occupants', 'quizzes', 'attempts'].every(k => Array.isArray(d[k])) || !d.admins.length)
     return res.status(400).json({ error: 'This is not a valid AngloMoz backup file.' });
   if (!d.admins.every(a => a && a.id && a.username && a.salt && a.hash)) return res.status(400).json({ error: 'The backup file is damaged (admin accounts are incomplete).' });
-  const restored = { secret: db.secret, admins: d.admins, occupants: d.occupants, quizzes: d.quizzes, attempts: d.attempts, removed: d.removed || [], dismissed: d.dismissed || {}, dictionary: d.dictionary || [] };
+  const restored = { secret: db.secret, admins: d.admins, occupants: d.occupants, quizzes: d.quizzes, attempts: d.attempts, removed: d.removed || [], dismissed: d.dismissed || {}, dictionary: d.dictionary || [], bank: Array.isArray(d.bank) ? d.bank : [] };
   migrate(restored);
   db = restored;
   saveDb();
@@ -362,7 +559,7 @@ app.get('/api/occupant/quizzes', auth('occupant'), (req, res) => {
     return {
       id: q.id, title: q.title, description: q.description, timeLimit: q.timeLimit,
       startAt: q.startAt, endAt: q.endAt, status: quizStatus(q, now), audience: q.audience,
-      questionCount: q.questions.length, totalPoints: totalPoints(q),
+      questionCount: perPerson(q), poolSize: q.questions.length, totalPoints: estPoints(q),
       showLeaderboard: q.showLeaderboard, strictMode: q.strictMode, answerMode: q.answerMode,
       correctionsAvailable: correctionsAvailable(q, now),
       attempt: a ? { id: a.id, submitted: !!a.submittedAt, score: a.score, total: a.total, endsAt: a.endsAt, submitReason: a.submitReason } : null,
@@ -375,21 +572,14 @@ app.get('/api/occupant/quizzes', auth('occupant'), (req, res) => {
 app.get('/api/occupant/home', auth('occupant'), (req, res) => {
   const me = req.occupant;
   const counted = db.quizzes.filter(q => occupantCanSee(me, q) && q.showLeaderboard);
-  const countedIds = new Set(counted.map(q => q.id));
-  const totals = {};
-  for (const a of db.attempts) {
-    if (!a.submittedAt || !countedIds.has(a.quizId)) continue;
-    const o = db.occupants.find(x => x.id === a.occupantId);
-    if (!o || o.hall !== me.hall) continue;
-    const t = totals[o.id] || (totals[o.id] = { occupantId: o.id, name: o.fullName, hall: o.hall, score: 0, total: 0, quizzes: 0, timeTakenSec: 0 });
-    t.score += a.score; t.total += a.total; t.quizzes++; t.timeTakenSec += a.timeTakenSec || 0;
-  }
-  const ranking = rankRows(Object.values(totals)).map(r => ({ ...r, me: r.occupantId === me.id }));
+  const ranking = hallRanking(me.hall).map(r => ({ ...r, me: r.occupantId === me.id }));
+  const badges = computeBadges(me);
   const mine = ranking.find(r => r.me) || null;
   res.json({
     standings: hallStandings(),
     hallRanking: ranking.slice(0, 50),
     myRank: mine ? { rank: mine.rank, score: mine.score, total: mine.total, quizzes: mine.quizzes, of: ranking.length } : null,
+    badges: { earned: badges.filter(b => b.earned).map(b => ({ id: b.id, icon: b.icon, name: b.name })), total: badges.length },
     boards: counted
       .filter(q => quizStatus(q) !== 'upcoming')
       .sort((a, b) => new Date(b.startAt || b.createdAt) - new Date(a.startAt || a.createdAt))
@@ -409,22 +599,25 @@ app.post('/api/occupant/quizzes/:id/start', auth('occupant'), (req, res) => {
     if (status === 'closed') return res.status(403).json({ error: 'This quiz is closed.' });
     let endsAt = now + quiz.timeLimit * 60000;
     if (quiz.endAt) endsAt = Math.min(endsAt, new Date(quiz.endAt).getTime());
-    const ids = quiz.questions.map(q => q.id);
+    const drawn = drawQuestions(quiz, req.occupant);
     attempt = {
       id: uid('att_'), quizId: quiz.id, occupantId: req.occupant.id,
-      startedAt: new Date(now).toISOString(), endsAt, order: quiz.shuffleQuestions ? shuffle(ids) : ids,
+      startedAt: new Date(now).toISOString(), endsAt, order: drawn.order, subset: drawn.subset,
+      ...(drawn.optionOrders ? { optionOrders: drawn.optionOrders } : {}),
       answers: {}, tabSwitches: 0, submittedAt: null,
     };
     db.attempts.push(attempt);
     saveDb();
   }
   const byId = Object.fromEntries(quiz.questions.map(q => [q.id, q]));
-  const ids = attempt.order.filter(id => byId[id]).concat(quiz.questions.map(q => q.id).filter(id => !attempt.order.includes(id)));
+  const ids = attemptQuestionIds(attempt, quiz);
+  const answers = {};
+  for (const [id, v] of Object.entries(attempt.answers)) if (byId[id]) answers[id] = optionPerm(attempt, byId[id]).indexOf(v);
   res.json({
     attemptId: attempt.id,
     quiz: { id: quiz.id, title: quiz.title, description: quiz.description, timeLimit: quiz.timeLimit, strictMode: quiz.strictMode },
-    questions: ids.map(id => ({ id, text: byId[id].text, options: byId[id].options, points: byId[id].points })),
-    answers: attempt.answers, endsAt: attempt.endsAt, serverNow: now,
+    questions: ids.map(id => { const q = byId[id], p = optionPerm(attempt, q); return { id, text: q.text, options: p.map(i => q.options[i]), points: q.points }; }),
+    answers, endsAt: attempt.endsAt, serverNow: now,
   });
 });
 
@@ -439,13 +632,13 @@ app.put('/api/occupant/attempts/:id/answer', auth('occupant'), (req, res) => {
   if (Date.now() > a.endsAt + GRACE_MS) return res.status(403).json({ error: 'Time is up.' });
   const quiz = db.quizzes.find(q => q.id === a.quizId);
   const q = quiz && quiz.questions.find(x => x.id === req.body?.questionId);
-  if (!q) return res.status(400).json({ error: 'Invalid question.' });
+  if (!q || !attemptQuestionIds(a, quiz).includes(q.id)) return res.status(400).json({ error: 'Invalid question.' });
   const idx = req.body.optionIndex;
   if (idx === null) delete a.answers[q.id];
   else {
     const n = parseInt(idx, 10);
     if (isNaN(n) || n < 0 || n >= q.options.length) return res.status(400).json({ error: 'Invalid option.' });
-    a.answers[q.id] = n;
+    a.answers[q.id] = optionPerm(a, q)[n];
   }
   saveDb();
   res.json({ ok: true });
@@ -490,11 +683,18 @@ app.get('/api/occupant/attempts/:id/result', auth('occupant'), (req, res) => {
   };
   if (available) {
     const byId = Object.fromEntries(quiz.questions.map(q => [q.id, q]));
-    out.review = a.order.filter(id => byId[id]).map(id => ({
-      text: byId[id].text, options: byId[id].options, answer: byId[id].answer, explanation: byId[id].explanation || '',
-      chosen: a.answers[id] ?? null, points: byId[id].points,
-    }));
+    out.review = attemptQuestionIds(a, quiz).map(id => {
+      const q = byId[id], p = optionPerm(a, q), ch = a.answers[id];
+      return { text: q.text, options: p.map(i => q.options[i]), answer: p.indexOf(q.answer), explanation: q.explanation || '', chosen: ch === undefined || ch === null ? null : p.indexOf(ch), points: q.points };
+    });
   }
+  // Badges unlocked by this quiz
+  const before = new Set(computeBadges(req.occupant, a.id).filter(b => b.earned).map(b => b.id));
+  out.newBadges = computeBadges(req.occupant).filter(b => b.earned && !before.has(b.id) && b.id !== 'hero').map(b => ({ id: b.id, icon: b.icon, name: b.name, desc: b.desc }));
+  const cert = certificateFor(a);
+  out.certificate = cert ? cert.kind : null;
+  out.certStatus = certStatusFor(a);
+  out.certMessage = CERT_MSG[out.certStatus] || '';
   res.json(out);
 });
 app.get('/api/occupant/leaderboard/:quizId', auth('occupant'), (req, res) => {
@@ -603,6 +803,7 @@ app.get('/api/admin/quizzes', auth('admin'), (req, res) => {
       id: q.id, title: q.title, description: q.description, timeLimit: q.timeLimit, startAt: q.startAt, endAt: q.endAt,
       audience: q.audience, answerMode: q.answerMode, strictMode: q.strictMode,
       published: q.published, status: quizStatus(q, now), questionCount: q.questions.length, totalPoints: totalPoints(q),
+      perPerson: perPerson(q), shuffleOptions: !!q.shuffleOptions,
       submissions: db.attempts.filter(a => a.quizId === q.id && a.submittedAt).length,
       inProgress: db.attempts.filter(a => a.quizId === q.id && !a.submittedAt).length,
       createdBy: q.createdBy, createdAt: q.createdAt, updatedAt: q.updatedAt,
@@ -656,6 +857,7 @@ app.post('/api/admin/quizzes/:id/duplicate', auth('admin'), (req, res) => {
   const now = new Date().toISOString();
   Object.assign(copy, { id: uid('quiz_'), title: q.title + ' (copy)', published: false, createdBy: req.admin.username, createdAt: now, updatedAt: now });
   if (req.admin.hall !== 'all') copy.audience = req.admin.hall;
+  delete copy.certApprovals; delete copy.certWithheld;
   copy.questions.forEach(x => { x.id = uid('q_'); });
   db.quizzes.push(copy);
   saveDb();
@@ -678,12 +880,24 @@ app.get('/api/admin/quizzes/:id/results', auth('admin'), (req, res) => {
       id: a.id, rank: rankMap[a.id] || null, name: o.fullName || 'Removed occupant', matricNo: o.matricNo || '-',
       hall: o.hall || '-', room: o.room || '-', phone: o.phone || '', department: o.department || '',
       score: a.score ?? null, total: a.total ?? totalPoints(quiz), correct: a.correct ?? null,
-      answered: Object.keys(a.answers).length, timeTakenSec: a.timeTakenSec ?? null,
+      answered: Object.keys(a.answers).length, questionCount: a.questionCount ?? attemptQuestionIds(a, quiz).length, timeTakenSec: a.timeTakenSec ?? null,
       tabSwitches: a.tabSwitches || 0, submitReason: a.submitReason || (a.submittedAt ? (a.autoSubmitted ? 'time_up' : 'submitted') : null),
       startedAt: a.startedAt, submittedAt: a.submittedAt,
     };
   }).sort((x, y) => (x.rank ?? 1e9) - (y.rank ?? 1e9));
-  res.json({ quiz: { id: quiz.id, title: quiz.title, audience: quiz.audience, totalPoints: totalPoints(quiz), questionCount: quiz.questions.length }, halls: lb.halls, attempts });
+  let distribution = null;
+  if (perPerson(quiz) < quiz.questions.length) {
+    const subs = db.attempts.filter(a => a.quizId === quiz.id && a.subset);
+    const served = Object.fromEntries(quiz.questions.map(q => [q.id, 0]));
+    subs.forEach(a => a.order.forEach(id => { if (id in served) served[id]++; }));
+    const vals = Object.values(served);
+    const groups = {};
+    subs.forEach(a => { const o = db.occupants.find(x => x.id === a.occupantId); if (!o || !normRoom(o.room)) return; const k = o.hall + '|' + normRoom(o.room); (groups[k] || (groups[k] = [])).push(new Set(a.order)); });
+    let pairs = 0, shared = 0, maxShared = 0;
+    Object.values(groups).forEach(g => { for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { let c = 0; g[i].forEach(id => { if (g[j].has(id)) c++; }); pairs++; shared += c; maxShared = Math.max(maxShared, c); } });
+    distribution = { pool: quiz.questions.length, perPerson: perPerson(quiz), attempts: subs.length, minServed: vals.length ? Math.min(...vals) : 0, maxServed: vals.length ? Math.max(...vals) : 0, roommatePairs: pairs, avgShared: pairs ? Math.round((shared / pairs) * 10) / 10 : 0, maxShared };
+  }
+  res.json({ quiz: { id: quiz.id, title: quiz.title, audience: quiz.audience, totalPoints: estPoints(quiz), questionCount: perPerson(quiz), poolSize: quiz.questions.length, shuffleOptions: !!quiz.shuffleOptions }, halls: lb.halls, attempts, distribution });
 });
 app.delete('/api/admin/attempts/:id', auth('admin'), (req, res) => {
   const a = db.attempts.find(x => x.id === req.params.id);
@@ -878,6 +1092,406 @@ app.post('/api/admin/dictionary', auth('admin'), (req, res) => {
   if (!w) return res.status(400).json({ error: 'No word.' });
   if (!db.dictionary.includes(w)) { db.dictionary.push(w); saveDb(); }
   res.json({ ok: true });
+});
+
+
+/* ======================= v1.5: badges, profile, certificates ======================= */
+const BADGES = [
+  { id: 'first', icon: '🎯', name: 'First Steps', desc: 'Complete your first quiz' },
+  { id: 'sharp', icon: '🧠', name: 'Sharp Mind', desc: 'Score 80% or more in a quiz' },
+  { id: 'perfect', icon: '💯', name: 'Perfect Score', desc: 'Score 100% in a quiz' },
+  { id: 'speed', icon: '⚡', name: 'Speedster', desc: 'Score 80%+ using less than half the time' },
+  { id: 'fire', icon: '🔥', name: 'On Fire', desc: 'Score 70%+ in 3 quizzes in a row' },
+  { id: 'podium', icon: '🏆', name: 'Podium Finish', desc: 'Finish in the top 3 of a quiz (after it closes)' },
+  { id: 'champion', icon: '🥇', name: 'Champion', desc: 'Finish 1st in a quiz (after it closes)' },
+  { id: 'regular', icon: '📚', name: 'Regular', desc: 'Take 5 quizzes' },
+  { id: 'veteran', icon: '🎓', name: 'Veteran', desc: 'Take 10 quizzes' },
+  { id: 'fair', icon: '🛡️', name: 'Fair Play', desc: 'Finish 5 quizzes without leaving the quiz page' },
+  { id: 'hero', icon: '👑', name: 'Hall Hero', desc: "Be #1 in your hall's overall ranking" },
+];
+const lbCached = (q, ctx) => (ctx.lb[q.id] || (ctx.lb[q.id] = leaderboardFor(q)));
+function myAttempts(o, exclude) {
+  return db.attempts
+    .filter(a => a.occupantId === o.id && a.submittedAt && a.id !== exclude)
+    .map(a => ({ a, q: db.quizzes.find(x => x.id === a.quizId) }))
+    .filter(x => x.q)
+    .sort((x, y) => new Date(x.a.submittedAt) - new Date(y.a.submittedAt));
+}
+const pctOf = a => (a.total ? Math.round((a.score / a.total) * 1000) / 10 : 0);
+function computeBadges(o, exclude, ctx = { lb: {} }) {
+  const list = myAttempts(o, exclude);
+  const earned = {};
+  const mark = (id, when) => { if (!earned[id]) earned[id] = when; };
+  let streak = 0, clean = 0;
+  for (const { a, q } of list) {
+    const p = pctOf(a), when = a.submittedAt;
+    mark('first', when);
+    if (p >= 80) mark('sharp', when);
+    if (p >= 100) mark('perfect', when);
+    if (p >= 80 && a.timeTakenSec != null && a.timeTakenSec <= q.timeLimit * 30) mark('speed', when);
+    streak = p >= 70 ? streak + 1 : 0;
+    if (streak >= 3) mark('fire', when);
+    if (a.submitReason !== 'left_page' && !(a.tabSwitches > 0)) { clean++; if (clean >= 5) mark('fair', when); }
+    if (q.showLeaderboard && quizStatus(q) === 'closed') {
+      const r = (lbCached(q, ctx).rows.find(x => x.attemptId === a.id) || {}).rank;
+      if (r && r <= 3) mark('podium', q.endAt || when);
+      if (r === 1) mark('champion', q.endAt || when);
+    }
+  }
+  if (list.length >= 5) mark('regular', list[4].a.submittedAt);
+  if (list.length >= 10) mark('veteran', list[9].a.submittedAt);
+  if (!exclude) {
+    const top = hallRanking(o.hall)[0];
+    if (top && top.occupantId === o.id && top.score > 0) mark('hero', new Date().toISOString());
+  }
+  const progress = { regular: `${Math.min(list.length, 5)}/5`, veteran: `${Math.min(list.length, 10)}/10`, fair: `${Math.min(clean, 5)}/5`, fire: `${Math.min(streak, 3)}/3` };
+  return BADGES.map(b => ({ ...b, earned: !!earned[b.id], earnedAt: earned[b.id] || null, progress: earned[b.id] ? null : (progress[b.id] || null) }));
+}
+function certCode(a) { return 'AMZ-' + crypto.createHash('sha256').update(a.id + '|' + db.secret).digest('hex').slice(0, 8).toUpperCase(); }
+function certificateFor(a, ctx = { lb: {} }) {
+  const q = db.quizzes.find(x => x.id === a.quizId);
+  const o = db.occupants.find(x => x.id === a.occupantId);
+  if (!q || !o || !a.submittedAt) return null;
+  const final = quizStatus(q) === 'closed';
+  let rank = null, participants = 0;
+  if (q.showLeaderboard) {
+    const lb = lbCached(q, ctx);
+    participants = lb.rows.length;
+    rank = (lb.rows.find(r => r.attemptId === a.id) || {}).rank || null;
+  }
+  const pct = pctOf(a);
+  // Certificate of Recognition for positions 1–5 (issued once the quiz has closed); Participation for everyone else
+  let kind = 'participation';
+  if (final && q.showLeaderboard && rank && rank <= TOP_AWARDS) kind = ['first', 'second', 'third', 'fourth', 'fifth'][rank - 1];
+  return {
+    code: certCode(a), kind, final,
+    name: o.fullName, matricNo: o.matricNo, hall: o.hall,
+    quizTitle: q.title, audience: q.audience,
+    score: a.score, total: a.total, pct, correct: a.correct, questionCount: a.questionCount,
+    rank: final ? rank : null, participants,
+    date: final && q.endAt ? q.endAt : a.submittedAt,
+  };
+}
+
+app.get('/api/occupant/profile', auth('occupant'), (req, res) => {
+  const o = req.occupant, ctx = { lb: {} };
+  const list = myAttempts(o);
+  const history = list.slice().reverse().map(({ a, q }) => {
+    const c = certificateFor(a, ctx) || {};
+    let rank = null, participants = 0;
+    if (q.showLeaderboard) { const lb = lbCached(q, ctx); participants = lb.rows.length; rank = (lb.rows.find(r => r.attemptId === a.id) || {}).rank || null; }
+    return {
+      attemptId: a.id, quizId: q.id, title: q.title, audience: q.audience,
+      score: a.score, total: a.total, pct: pctOf(a), correct: a.correct, questionCount: a.questionCount,
+      timeTakenSec: a.timeTakenSec, submittedAt: a.submittedAt, submitReason: a.submitReason,
+      rank, participants, final: quizStatus(q) === 'closed', certificate: c.kind || 'participation', certStatus: certStatusFor(a, ctx),
+    };
+  });
+  const points = list.reduce((s, x) => s + (x.a.score || 0), 0);
+  const possible = list.reduce((s, x) => s + (x.a.total || 0), 0);
+  const correct = list.reduce((s, x) => s + (x.a.correct || 0), 0);
+  const questions = list.reduce((s, x) => s + (x.a.questionCount || 0), 0);
+  const finals = history.filter(h => h.final && h.rank);
+  const ranking = hallRanking(o.hall);
+  const mine = ranking.find(r => r.occupantId === o.id);
+  res.json({
+    occupant: publicOccupant(o),
+    stats: {
+      quizzes: list.length, points, possible, avgPct: possible ? Math.round((points / possible) * 1000) / 10 : 0,
+      correct, questions, accuracy: questions ? Math.round((correct / questions) * 100) : 0,
+      bestRank: finals.length ? Math.min(...finals.map(h => h.rank)) : null,
+      wins: finals.filter(h => h.rank === 1).length, podiums: finals.filter(h => h.rank <= 3).length,
+      hallRank: mine ? mine.rank : null, hallSize: ranking.length,
+    },
+    badges: computeBadges(o, null, ctx),
+    history,
+  });
+});
+app.patch('/api/occupant/profile', auth('occupant'), (req, res) => {
+  const o = req.occupant, b = req.body || {};
+  const room = clean(b.room ?? o.room, 30);
+  const phone = clean(b.phone ?? o.phone, 20);
+  const email = clean(b.email ?? o.email, 120).toLowerCase();
+  const department = clean(b.department ?? o.department, 100);
+  if (!room) return res.status(400).json({ error: 'Please enter your room number / block.' });
+  if (phone && !/^[+0-9\s-]{7,20}$/.test(phone)) return res.status(400).json({ error: 'Phone number looks invalid.' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Email address looks invalid.' });
+  if (email && db.occupants.some(x => x.id !== o.id && x.email && x.email === email)) return res.status(409).json({ error: 'This email is already used by another account.' });
+  if (phone && db.occupants.some(x => x.id !== o.id && x.phone && normPhone(x.phone) === normPhone(phone))) return res.status(409).json({ error: 'This phone number is already used by another account.' });
+  Object.assign(o, { room, phone, email, department, updatedAt: new Date().toISOString() });
+  saveDb();
+  res.json({ occupant: publicOccupant(o) });
+});
+app.post('/api/occupant/password', auth('occupant'), (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!verifyPassword(String(currentPassword || ''), req.occupant.salt, req.occupant.hash)) return res.status(400).json({ error: 'Your current password is incorrect.' });
+  if (String(newPassword || '').length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  Object.assign(req.occupant, hashPassword(String(newPassword)));
+  saveDb();
+  res.json({ ok: true });
+});
+app.get('/api/occupant/attempts/:id/certificate', auth('occupant'), (req, res) => {
+  const a = ownAttempt(req, res); if (!a) return;
+  const status = certStatusFor(a);
+  if (status !== 'approved') return res.status(409).json({ error: CERT_MSG[status], status });
+  res.json({ certificate: certificateFor(a) });
+});
+app.get('/api/admin/attempts/:id/certificate', auth('admin'), (req, res) => {
+  const a = db.attempts.find(x => x.id === req.params.id);
+  const q = a && db.quizzes.find(x => x.id === a.quizId);
+  if (!a || !q || !adminCanSeeQuiz(req.admin, q)) return res.status(404).json({ error: 'Attempt not found.' });
+  const c = certificateFor(a);
+  if (!c) return res.status(409).json({ error: 'This attempt has not been submitted.' });
+  res.json({ certificate: { ...c, status: certStatusFor(a) } });
+});
+app.get('/api/public/verify/:code', (req, res) => {
+  const code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const a = db.attempts.find(x => x.submittedAt && certCode(x) === code);
+  const c = a && certStatusFor(a) === 'approved' && certificateFor(a);
+  if (!c) return res.status(404).json({ error: 'No certificate found with this code.' });
+  const { matricNo, ...pub } = c;
+  res.json({ valid: true, certificate: pub });
+});
+
+/* ============================ v1.5: question bank ============================ */
+function normTags(tags) {
+  const arr = (Array.isArray(tags) ? tags : String(tags || '').split(/[,;|]/)).map(t => clean(t, 30).replace(/\s+/g, ' ')).filter(Boolean);
+  const existing = new Map();
+  db.bank.forEach(b => (b.tags || []).forEach(t => { if (!existing.has(t.toLowerCase())) existing.set(t.toLowerCase(), t); }));
+  const out = [], seen = new Set();
+  for (const t of arr) {
+    const k = t.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(existing.get(k) || (t[0].toUpperCase() + t.slice(1)));
+  }
+  return out.slice(0, 8);
+}
+const bankVisible = (A, b) => A.hall === 'all' || b.hall === A.hall || b.hall === 'both';
+const bankEditable = (A, b) => A.hall === 'all' || b.hall === A.hall;
+function sanitizeBankQuestion(x, A) {
+  const options = (Array.isArray(x.options) ? x.options : []).map(o => clean(o, 500)).filter(Boolean).slice(0, 6);
+  const text = clean(x.text, 2000);
+  const answer = parseInt(x.answer, 10);
+  let error = null;
+  if (!text) error = 'Question text is empty.';
+  else if (options.length < 2) error = 'Needs at least 2 options.';
+  else if (isNaN(answer) || answer < 0 || answer >= options.length) error = 'No valid correct answer selected.';
+  return {
+    error,
+    data: {
+      text, options, answer,
+      explanation: clean(x.explanation, 1000),
+      points: Math.max(1, Math.min(100, parseInt(x.points, 10) || 1)),
+      tags: normTags(x.tags),
+      hall: A.hall === 'all' ? (AUDIENCES.includes(x.hall) ? x.hall : 'both') : A.hall,
+    },
+  };
+}
+function bankUsage() {
+  const usedIn = {}, served = {};
+  for (const q of db.quizzes) {
+    const byId = {};
+    for (const x of q.questions) {
+      byId[x.id] = x;
+      if (x.bankId) (usedIn[x.bankId] || (usedIn[x.bankId] = [])).push({ id: q.id, title: q.title });
+    }
+    for (const a of db.attempts) {
+      if (a.quizId !== q.id) continue;
+      for (const id of attemptQuestionIds(a, q)) { const b = byId[id] && byId[id].bankId; if (b) served[b] = (served[b] || 0) + 1; }
+    }
+  }
+  return { usedIn, served };
+}
+app.get('/api/admin/bank', auth('admin'), (req, res) => {
+  const A = req.admin;
+  const { usedIn, served } = bankUsage();
+  const visible = db.bank.filter(b => bankVisible(A, b));
+  const tagCount = {};
+  visible.forEach(b => (b.tags || []).forEach(t => { tagCount[t] = (tagCount[t] || 0) + 1; }));
+  res.json({
+    questions: visible.map(b => ({ ...b, usedIn: usedIn[b.id] || [], served: served[b.id] || 0, canEdit: bankEditable(A, b) }))
+      .sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)),
+    tags: Object.entries(tagCount).map(([tag, count]) => ({ tag, count })).sort((x, y) => y.count - x.count || x.tag.localeCompare(y.tag)),
+  });
+});
+// Add one or many questions. Duplicates (same wording) are skipped and the existing bank id is returned.
+app.post('/api/admin/bank', auth('admin'), (req, res) => {
+  const A = req.admin;
+  const items = Array.isArray(req.body?.questions) ? req.body.questions.slice(0, 1000) : [];
+  const extraTags = req.body?.tags || [];
+  const added = [], skipped = [];
+  const now = new Date().toISOString();
+  const index = new Map(db.bank.filter(b => bankVisible(A, b)).map(b => [normText(b.text), b]));
+  items.forEach((x, i) => {
+    const { error, data } = sanitizeBankQuestion({ ...x, tags: [...(Array.isArray(x.tags) ? x.tags : normTags(x.tags)), ...(Array.isArray(extraTags) ? extraTags : normTags(extraTags))], hall: x.hall || req.body?.hall }, A);
+    if (error) return skipped.push({ index: i, reason: error });
+    const dup = index.get(normText(data.text));
+    if (dup) {
+      // merge new tags into the existing question if we may edit it
+      if (bankEditable(A, dup)) { const merged = normTags([...(dup.tags || []), ...data.tags]); if (merged.length !== (dup.tags || []).length) { dup.tags = merged; dup.updatedAt = now; } }
+      return skipped.push({ index: i, reason: 'Already in the bank', id: dup.id });
+    }
+    const b = { id: uid('bq_'), ...data, createdBy: A.username, createdAt: now, updatedAt: now };
+    db.bank.push(b);
+    index.set(normText(b.text), b);
+    added.push({ index: i, id: b.id });
+  });
+  saveDb();
+  res.json({ added, skipped });
+});
+function findBankForAdmin(req, res) {
+  const b = db.bank.find(x => x.id === req.params.id);
+  if (!b || !bankVisible(req.admin, b)) { res.status(404).json({ error: 'Question not found.' }); return null; }
+  if (!bankEditable(req.admin, b)) { res.status(403).json({ error: 'Only the super admin can change questions shared with both halls.' }); return null; }
+  return b;
+}
+app.put('/api/admin/bank/:id', auth('admin'), (req, res) => {
+  const b = findBankForAdmin(req, res); if (!b) return;
+  const { error, data } = sanitizeBankQuestion(req.body || {}, req.admin);
+  if (error) return res.status(400).json({ error });
+  Object.assign(b, data, { updatedAt: new Date().toISOString() });
+  saveDb();
+  res.json({ question: b });
+});
+app.delete('/api/admin/bank/:id', auth('admin'), (req, res) => {
+  const b = findBankForAdmin(req, res); if (!b) return;
+  db.bank = db.bank.filter(x => x !== b);
+  saveDb();
+  res.json({ ok: true });
+});
+app.post('/api/admin/bank/bulk', auth('admin'), (req, res) => {
+  const A = req.admin;
+  const ids = new Set(Array.isArray(req.body?.ids) ? req.body.ids : []);
+  const action = req.body?.action;
+  const targets = db.bank.filter(b => ids.has(b.id) && bankEditable(A, b));
+  if (!targets.length) return res.status(400).json({ error: 'Nothing selected that you can change.' });
+  if (action === 'delete') db.bank = db.bank.filter(b => !targets.includes(b));
+  else if (action === 'addTags') { const t = normTags(req.body.tags); targets.forEach(b => { b.tags = normTags([...(b.tags || []), ...t]); }); }
+  else if (action === 'removeTag') { const t = String(req.body.tag || '').toLowerCase(); targets.forEach(b => { b.tags = (b.tags || []).filter(x => x.toLowerCase() !== t); }); }
+  else return res.status(400).json({ error: 'Unknown action.' });
+  saveDb();
+  res.json({ ok: true, changed: targets.length });
+});
+
+
+/* ================= v1.5.1: certificate approval by BOTH hall admins ================= */
+// Certificates (Recognition for 1st–5th, Participation for everyone else) only become available
+// after the quiz has closed AND the Angola admin AND the Mozambique admin have approved the list.
+// Approvals are tied to a fingerprint of the list: if scores/ranks change afterwards, or a certificate
+// is withheld, the approval no longer matches and both admins must approve again.
+const TOP_AWARDS = 5;
+function certRows(q, ctx = { lb: {} }) {
+  if (quizStatus(q) !== 'closed') return null;
+  const withheld = new Set(q.certWithheld || []);
+  const lbRows = q.showLeaderboard ? lbCached(q, ctx).rows : [];
+  const rankOf = Object.fromEntries(lbRows.map(r => [r.attemptId, r.rank]));
+  return db.attempts.filter(a => a.quizId === q.id && a.submittedAt).map(a => {
+    const o = db.occupants.find(x => x.id === a.occupantId);
+    const rank = rankOf[a.id] || null;
+    return {
+      attemptId: a.id, occupantId: a.occupantId, name: o ? o.fullName : 'Removed occupant', matricNo: o ? o.matricNo : '', hall: o ? o.hall : '-',
+      score: a.score, total: a.total, pct: pctOf(a), rank,
+      kind: rank && rank <= TOP_AWARDS ? ['first', 'second', 'third', 'fourth', 'fifth'][rank - 1] : 'participation',
+      withheld: withheld.has(a.id),
+    };
+  }).sort((x, y) => (x.rank ?? 1e9) - (y.rank ?? 1e9) || x.name.localeCompare(y.name));
+}
+function certFingerprint(rows) {
+  return crypto.createHash('sha256').update(JSON.stringify(rows.map(r => [r.attemptId, r.rank, r.score, r.total, r.kind, r.withheld]))).digest('hex').slice(0, 16);
+}
+function certState(q, ctx) {
+  const rows = certRows(q, ctx);
+  if (!rows) return { closed: false, rows: [], hash: null, approvals: {}, valid: {}, approved: false };
+  const hash = certFingerprint(rows);
+  const approvals = q.certApprovals || {};
+  const valid = Object.fromEntries(HALLS.map(h => [h, !!(approvals[h] && approvals[h].hash === hash)]));
+  return { closed: true, rows, hash, approvals, valid, approved: HALLS.every(h => valid[h]) };
+}
+// What an occupant can see about the certificate for one attempt
+function certStatusFor(a, ctx) {
+  const q = db.quizzes.find(x => x.id === a.quizId);
+  if (!q || !a.submittedAt) return 'none';
+  const st = certState(q, ctx);
+  if (!st.closed) return 'waiting_close';
+  const row = st.rows.find(r => r.attemptId === a.id);
+  if (row && row.withheld) return 'withheld';
+  return st.approved ? 'approved' : 'pending';
+}
+const CERT_MSG = {
+  waiting_close: 'Certificates are issued after the quiz closes and both hall admins approve them.',
+  pending: 'Your certificate is waiting for approval by both the Angola and Mozambique hall admins.',
+  withheld: 'The organisers did not issue a certificate for this attempt.',
+  none: 'Submit the quiz first to get a certificate.',
+};
+app.get('/api/admin/certificates', auth('admin'), (req, res) => {
+  const A = req.admin, ctx = { lb: {} };
+  const list = db.quizzes.filter(q => quizStatus(q) === 'closed').map(q => {
+    const st = certState(q, ctx);
+    return {
+      id: q.id, title: q.title, audience: q.audience, endAt: q.endAt,
+      recipients: st.rows.filter(r => !r.withheld).length, awards: st.rows.filter(r => !r.withheld && r.kind !== 'participation').length, withheld: st.rows.filter(r => r.withheld).length,
+      approvals: Object.fromEntries(HALLS.map(h => [h, st.approvals[h] ? { by: st.approvals[h].by, at: st.approvals[h].at, valid: st.valid[h] } : null])),
+      approved: st.approved,
+      needsMe: HALLS.includes(A.hall) && st.rows.length > 0 && !st.valid[A.hall],
+    };
+  }).filter(x => x.recipients || x.withheld).sort((x, y) => new Date(y.endAt) - new Date(x.endAt));
+  res.json({ quizzes: list, pendingForMe: list.filter(x => x.needsMe).length, myHall: A.hall });
+});
+function findClosedQuiz(req, res) {
+  const q = db.quizzes.find(x => x.id === req.params.id);
+  if (!q) { res.status(404).json({ error: 'Quiz not found.' }); return null; }
+  if (quizStatus(q) !== 'closed') { res.status(409).json({ error: 'Certificates can only be approved after the quiz has closed.' }); return null; }
+  return q;
+}
+app.get('/api/admin/certificates/:id', auth('admin'), (req, res) => {
+  const q = findClosedQuiz(req, res); if (!q) return;
+  const st = certState(q);
+  res.json({
+    quiz: { id: q.id, title: q.title, audience: q.audience, endAt: q.endAt, showLeaderboard: q.showLeaderboard },
+    rows: st.rows, hash: st.hash, approved: st.approved, topAwards: TOP_AWARDS,
+    approvals: Object.fromEntries(HALLS.map(h => [h, st.approvals[h] ? { by: st.approvals[h].by, at: st.approvals[h].at, valid: st.valid[h] } : null])),
+    myHall: req.admin.hall,
+  });
+});
+app.post('/api/admin/certificates/:id/approve', auth('admin'), (req, res) => {
+  const A = req.admin;
+  if (!HALLS.includes(A.hall)) return res.status(403).json({ error: 'Only the Angola and Mozambique hall admins can approve certificates.' });
+  const q = findClosedQuiz(req, res); if (!q) return;
+  const st = certState(q);
+  if (!st.rows.length) return res.status(400).json({ error: 'There are no certificates to approve.' });
+  if (req.body?.hash !== st.hash) return res.status(409).json({ error: 'The results changed while you were looking. Please review the list again.', code: 'STALE' });
+  q.certApprovals = { ...(q.certApprovals || {}), [A.hall]: { by: A.username, at: new Date().toISOString(), hash: st.hash } };
+  saveDb();
+  console.log(`[certificates] ${A.username} approved certificates for "${q.title}" (${A.hall})`);
+  res.json({ ok: true, approved: HALLS.every(h => q.certApprovals[h] && q.certApprovals[h].hash === st.hash) });
+});
+app.post('/api/admin/certificates/:id/unapprove', auth('admin'), (req, res) => {
+  const A = req.admin;
+  const q = findClosedQuiz(req, res); if (!q) return;
+  const hall = HALLS.includes(A.hall) ? A.hall : req.body?.hall;
+  if (!HALLS.includes(hall)) return res.status(400).json({ error: 'Choose which hall approval to remove.' });
+  if (q.certApprovals) delete q.certApprovals[hall];
+  saveDb();
+  res.json({ ok: true });
+});
+app.post('/api/admin/certificates/:id/withhold', auth('admin'), (req, res) => {
+  const q = findClosedQuiz(req, res); if (!q) return;
+  const id = req.body?.attemptId;
+  if (!db.attempts.some(a => a.id === id && a.quizId === q.id)) return res.status(404).json({ error: 'Attempt not found.' });
+  const set = new Set(q.certWithheld || []);
+  if (req.body.withheld) set.add(id); else set.delete(id);
+  q.certWithheld = [...set];
+  saveDb();
+  res.json({ ok: true });
+});
+
+/* ============================ v1.5.1: "What's new" tour ============================ */
+app.post('/api/occupant/tour-seen', auth('occupant'), (req, res) => {
+  req.occupant.tourSeen = clean(req.body?.version, 20); saveDb(); res.json({ ok: true });
+});
+app.post('/api/admin/tour-seen', auth('admin'), (req, res) => {
+  req.admin.tourSeen = clean(req.body?.version, 20); saveDb(); res.json({ ok: true });
 });
 
 /* Static + pages */
