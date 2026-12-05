@@ -19,8 +19,9 @@ const COLLECTIONS = {
   attempts: x => x.id,
   removed: x => x.matricNo,
   bank: x => x.id,
+  certTemplates: x => x.id,   // v2.0 certificate designs (one document per design)
 };
-const META_FIELDS = ['secret', 'dismissed', 'dictionary'];
+const META_FIELDS = ['secret', 'dismissed', 'dictionary', 'certs']; // certs = v2.0 certificate approvals
 
 class FileStore {
   constructor(file) { this.file = file; this.kind = 'file'; }

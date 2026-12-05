@@ -7,7 +7,8 @@
       "salt": "357842f533e23756252ee16be16771da",
       "hash": "c926e124e7d74f55e63566608edf4c571b994dc37de632b20cc87ee5fcdabe416d7273a3aaa193201b492d84f977890566abf8f35a833527db410f35f220470a",
       "createdAt": "2026-12-01T21:32:08.542Z",
-      "hall": "Angola"
+      "hall": "Angola",
+      "tourSeen": "2.0"
     },
     {
       "id": "adm_3c4b1a46748523a1",
@@ -46,5 +47,11 @@
   "removed": [],
   "dismissed": {},
   "dictionary": [],
-  "bank": []
+  "bank": [],
+  "certs": {
+    "awardApprovals": {},
+    "awardWithheld": [],
+    "participation": {}
+  },
+  "certTemplates": []
 }

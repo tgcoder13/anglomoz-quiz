@@ -12,6 +12,22 @@ A quiz competition website with two portals:
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 2.1: your own certificate design
+- **🎨 Upload your own certificate design** (Admin → 🎓 Certificates → 🎨 Certificate design) and place the details on it by dragging boxes:
+  name, hall, matric no, position, score, points, quiz list, date, year, certificate ID, QR code, approval stamps, approver names and your own text.
+  Each box has font, colour, alignment, bold, italic and CAPITALS options; the text shrinks to fit its box. Landscape and portrait designs both print on A4.
+- Designs: winners, participation (both halls), and an optional per-hall participation design. Hall admins edit the shared designs and their own hall's; Twingod edits all.
+- **🔒 Certificates can be printed or downloaded only after approval**, by occupants and admins alike.
+- Fix: certificate approvals are now stored in MongoDB.
+
+## What's new in version 2.0: competition certificates
+- **🏆 Overall Top 5 winners**: everyone's points from every *closed* quiz that has **"🏆 Counts towards the Overall Top 5"** ticked are added up (ties: less total time wins). The overall 1st–5th get a winner's **Certificate of Recognition**. Released only when **both** the Angola admin and the Mozambique admin approve. If another counted quiz closes or scores change, both approvals reset automatically.
+- **📜 Participation, one per occupant**: everyone who has submitted at least one quiz gets a Certificate of Participation **issued by their own hall**, listing the quizzes they took. **Only their own hall admin approves it** (one by one, selected, or "Approve all pending").
+- **🖨 Printing**: occupants print or download their own approved certificates (Profile → My certificates). Admins print the winners, or all/selected participation certificates, at once, **one per A4 landscape page** (or Save as PDF), in groups of 50 for big lists.
+- **Official stamps & QR code**: every certificate shows the approving admin's hall stamp (both halls on winners' certificates) and a **QR code** that opens the website's verify check.
+- **🌍 Overall leaderboard** on My Home, an **Official Overall Champions** podium on the home page once both halls approve, a confetti celebration when a certificate is released, and a new "What's new" tour (v2.0).
+- Twingod (super admin) can see everything, withhold a winner's certificate and remove approvals, but cannot approve.
+
 ## What's new in version 1.5
 
 **For occupants**
@@ -37,6 +53,9 @@ so it works inside embedded previews and on slow hostel networks.
 - **Build a random quiz**: pick tags + how many; least-used questions are picked first.
 - In the quiz editor: *Add from question bank* and *Save these questions to bank*.
 - Hall admins see their own hall's bank plus questions the super admin shares with both halls.
+
+### Solid colours (v1.5.2)
+All see-through colours were replaced with solid, non-transparent ones: hall labels, status badges, tags, chips, highlighted rows/cards, the top bar and the popup background. The changes are one block at the end of `public/css/style.css` (marked **SOLID COLOURS**). Delete that block to go back to the old look.
 
 ## Run it
 

@@ -1,6 +1,6 @@
 /* "What's new" tutorial: a popup that walks through each new feature one slide at a time. */
 (function () {
-  const VERSION = '1.5';
+  const VERSION = '2.1';
   const phone = (title, rows) => `<div class="t-phone"><div class="t-phone-h">${title}</div>${rows.map(r => `<div class="t-row">${r}</div>`).join('')}</div>`;
   const art = {
     welcome: `<div class="t-logos"><img src="/img/angola-emblem.png" alt=""><span>⚔</span><img src="/img/mozambique.jpg" alt="" style="object-fit:cover"></div><div class="t-version">Version ${VERSION}</div>`,
@@ -13,25 +13,34 @@
     bank: `<div class="t-bank"><div class="t-row">Who won AFCON 2023? <span class="t-tag">Sports</span></div><div class="t-row">Year of Nigeria's independence? <span class="t-tag">History</span></div><div class="t-row">H₂O is…? <span class="t-tag">Science</span></div><div class="t-btn">🎲 Build a random quiz</div></div>`,
     stats: `<div class="t-statgrid"><div><b>3–4</b><small>times each question was given</small></div><div><b>0</b><small>same number for roommates</small></div><div><b>0</b><small>same answer letter for roommates</small></div></div>`,
     done: `<div class="t-done">🎉</div>`,
+    design: `<div class="t-bank"><div class="t-row" style="justify-content:center;border-style:dashed"><b>[ Name goes here ]</b></div><div class="t-row" style="justify-content:center;border-style:dashed">[ 1st Place ]</div><div class="t-row" style="justify-content:space-between;border-style:dashed"><span>▦ QR</span><span>◉ Stamp</span><span>[ Date ]</span></div></div>`,
+    lock: `<div class="t-done">🔒</div>`,
+    podium: `<div class="t-podium"><div class="tp p2"><span>🥈</span><i>2</i></div><div class="tp p1"><span>🥇</span><i>1</i></div><div class="tp p3"><span>🥉</span><i>3</i></div></div><div class="t-mut" style="margin-top:8px">+ 4th and 5th · all quizzes combined</div>`,
+    stamps: `<div class="t-stamps"><div class="t-stamp A">ANGOLA<b>APPROVED</b>HALL ADMIN</div><div class="t-plus">+</div><div class="t-stamp M">MOZAMBIQUE<b>APPROVED</b>HALL ADMIN</div></div>`,
+    hallStamp: `<div class="t-stamps"><div class="t-cert-mini">📜<small>Participation</small></div><div class="t-plus">←</div><div class="t-stamp A">YOUR HALL<b>APPROVED</b>HALL ADMIN</div></div>`,
+    print: `<div class="t-print"><div class="t-qr">${Array.from({ length: 49 }, (_, i) => `<i class="${[0, 1, 2, 5, 6, 7, 8, 12, 13, 14, 20, 24, 28, 31, 34, 35, 36, 40, 41, 42, 44, 46, 48, 3, 17, 22, 26, 30].includes(i) ? 'on' : ''}"></i>`).join('')}</div><div class="t-printer">🖨<small>one per A4 page</small></div></div>`,
+    bulk: `<div class="t-bank"><div class="t-row">☑ Adaeze Okafor <span class="t-tag on">✓ Approved</span></div><div class="t-row">☑ Tolu Bello <span class="t-tag on">✓ Approved</span></div><div class="t-row">☐ Kemi Ade <span class="t-tag">⏳ Pending</span></div><div class="t-btn">✓ Approve all pending · 🖨 Print all</div></div>`,
   };
   const SLIDES = {
     occupant: [
-      { art: art.welcome, title: "What's new in AngloMoz", text: "We've added some exciting things. Tap <b>Next</b> to see them one by one. It takes less than a minute." },
-      { art: art.profile, title: '👤 Your profile', text: 'Tap <b>Profile</b> at the top to see your stats: quizzes taken, total points, average, accuracy, best position and your rank in your hall. You can also update your room, phone and password there.' },
-      { art: art.badges, title: '🏅 Earn badges', text: 'Unlock <b>11 badges</b>, such as First Steps, Perfect Score, Speedster, On Fire and Hall Hero. New badges pop up on your result page as soon as you earn them.' },
-      { art: art.certificate, title: '🎓 Certificates', text: 'The <b>top 5</b> in a quiz get a <b>Certificate of Recognition</b> with both hall logos. Everyone else gets a <b>Certificate of Participation</b>. Download it as an image or print it.' },
-      { art: art.approval, title: '✅ Approved by both halls', text: 'Certificates are released after the quiz closes <b>and</b> both the Angola and Mozambique hall admins approve them, so every certificate is official. Each one has an ID anyone can verify on the home page.' },
-      { art: art.shuffle, title: '🔀 Everyone gets a different quiz', text: 'Each person gets their own set of questions, in their own order, with the answers on different letters. Roommates and people sitting together get the most different quizzes, so copying won\u2019t help. Just do your best!' },
-      { art: art.done, title: "You're all set!", text: 'Good luck in the competition. You can watch this again any time from <b>Profile → ✨ What\u2019s new</b>.' },
+      { art: art.welcome, title: 'Welcome to AngloMoz 2.1 🚀', text: 'Version 2 brings <b>certificates</b>, an official <b>certificate design</b> and an <b>overall ranking</b> for the whole competition. Tap <b>Next</b> to see what is new.' },
+      { art: art.lock, title: '🔒 Approved certificates only', text: 'You can <b>download and print</b> your certificate only <b>after the admin approval</b>. Until then you see a preview with a <b>PREVIEW</b> mark and no print button.' },
+      { art: art.podium, title: '🏆 Overall Top 5 winners', text: 'Your points from <b>all quizzes are added together</b> into one overall ranking for both halls. The <b>overall 1st to 5th</b> get a winner\u2019s <b>Certificate of Recognition</b>. See the race on <b>My Home → Leaderboard → 🌍 Overall Top 5</b>.' },
+      { art: art.stamps, title: '✅ Winners approved by both halls', text: 'Winners\u2019 certificates are released only after <b>both the Angola and Mozambique hall admins</b> approve them. Each admin\u2019s official stamp is printed on the certificate.' },
+      { art: art.hallStamp, title: '📜 Certificate of Participation', text: 'Take <b>at least one quiz</b> and your own hall gives you a <b>Certificate of Participation</b> listing the quizzes you took. Your <b>hall admin</b> approves it.' },
+      { art: art.print, title: '🖨 Print it & verify it', text: 'Open <b>Profile → 🎓 My certificates</b> to view, download or <b>print</b> your certificate (A4, or save as PDF). Each one has a <b>QR code</b>: anyone can scan it to check it is genuine.' },
+      { art: art.badges, title: '✨ Still here', text: 'Your profile, <b>11 badges</b>, hall ranking and different questions for everyone are all still here. Good luck!' },
+      { art: art.done, title: "You're all set!", text: 'Watch this again any time from <b>Profile → ✨ What\u2019s new</b>.' },
     ],
     admin: [
-      { art: art.welcome, title: "What's new for admins", text: 'Version 1.5 brings new tools for quiz creators. Tap <b>Next</b> to see each one.' },
-      { art: art.perOccupant, title: '🎲 Questions per occupant', text: 'In <b>Upload Quiz</b>, choose how many questions each person gets: <b>All, 10, 20, 30</b> or any number. Upload a big pool (3× is ideal) and everyone gets a different random set.' },
-      { art: art.shuffle, title: '🔀 Hard shuffle', text: 'Questions, their order and the A–D letters are shuffled differently for everyone. Roommates, people who start at the same time and classmates get the most different quizzes. "None of the above" stays last, and questions like "Both A and B" are never shuffled.' },
-      { art: art.bank, title: '🏦 Question bank & tags', text: 'Save questions once in the <b>Question Bank</b> and tag them (Sports, History…). Import CSV or text, filter by tag, and use <b>Add from question bank</b> or <b>Save these questions to bank</b> in the quiz editor.' },
-      { art: `<div class="t-bank"><div class="t-row"><span class="t-tag on">Sports</span> <span class="t-tag on">History</span> <span class="t-tag">Science</span></div><div class="t-row">Questions in pool: <b>30</b> · per occupant: <b>20</b></div><div class="t-btn">Create quiz ➜</div></div>`, title: '⚡ Random quiz in seconds', text: 'Click <b>🎲 Build a random quiz</b>, pick tags and how many questions. The least-used questions are picked first, so quizzes stay fresh.' },
-      { art: art.approval, title: '🎓 Certificates need both halls', text: 'When a quiz closes, open <b>🎓 Certificates</b> in the sidebar. The <b>Angola admin and the Mozambique admin</b> must both approve before occupants can download. The top 5 get Recognition and everyone else gets Participation. You can withhold a certificate, and if results change after approval, it must be approved again.' },
-      { art: art.stats, title: '📊 Question variety report', text: 'Each quiz\u2019s <b>Results</b> page shows how evenly questions were given out and how much roommates overlapped. Use the 🎓 button on any row to preview a certificate.' },
+      { art: art.welcome, title: 'AngloMoz 2.1 for admins 🚀', text: 'You can now use <b>your own certificate design</b>, and the certificate system covers the <b>whole competition</b>. Tap <b>Next</b> to see how it works.' },
+      { art: art.design, title: '🎨 Your own certificate design', text: 'Open <b>🎓 Certificates → 🎨 Certificate design</b>. Upload your design as a <b>PNG or JPG</b> (with empty spaces for the details), then <b>drag the name, position, date, QR code and stamps</b> into place. The app fills in every occupant\u2019s details.' },
+      { art: art.lock, title: '🔒 Print only after approval', text: 'Nobody can print or download a certificate (<b>not occupants, not admins</b>) until the required admin approval is given. Previews of pending certificates have a <b>PREVIEW</b> mark and no print button.' },
+      { art: art.podium, title: '🏆 Overall Top 5', text: 'Winners are now the <b>overall 1st to 5th</b>, using everyone\u2019s combined points from every closed quiz that has <b>“🏆 Counts towards the Overall Top 5”</b> ticked (on by default for both-hall quizzes, off for hall-only ones).' },
+      { art: art.stamps, title: '✅ Both halls approve the winners', text: 'Open <b>🎓 Certificates → Overall winners</b>. The <b>Angola admin and the Mozambique admin</b> both approve. If another counted quiz closes or scores change, the approvals reset automatically. Approve after the <b>last quiz</b> closes.' },
+      { art: art.bulk, title: '📜 Participation: each hall approves its own', text: 'Everyone who took <b>at least one quiz</b> gets one Certificate of Participation from their hall. <b>Each hall admin approves only their own occupants</b>, one by one or with <b>Approve all pending</b>.' },
+      { art: art.print, title: '🖨 Print them all', text: 'Print the winners or all approved participation certificates at once: <b>one certificate per A4 page</b>, choose a printer or <b>Save as PDF</b>. Big lists can be printed in groups of 50. Every certificate has a <b>QR code</b> and your <b>approval stamp</b>.' },
+      { art: `<div class="t-done">🎊</div>`, title: '🎊 Official Champions', text: 'When both halls approve the Top 5, the <b>Official Overall Champions</b> podium appears on the home page and winners get a confetti celebration.' },
       { art: art.done, title: "That's everything!", text: 'Replay this tour any time from <b>✨ What\u2019s new</b> in the sidebar.' },
     ],
   };

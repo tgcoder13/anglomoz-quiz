@@ -191,7 +191,7 @@ async function renderEditor(id) {
         ${editor.published ? `<button class="btn ghost" id="unpub">Unpublish</button>` : `<button class="btn primary" id="savePub">🚀 Save &amp; publish</button>`}
       </div>
     </div>
-    ${attempts ? `<div class="error-box" style="background:rgba(252,209,22,.08);border-color:rgba(252,209,22,.3);color:var(--gold)">⚠ ${attempts} occupant(s) have already attempted this quiz. If you change a correct answer, submitted scores are recalculated automatically. Avoid deleting questions while the quiz is live.</div>` : ''}
+    ${attempts ? `<div class="error-box" style="background:#2a2410;border-color:#FCD116;color:var(--gold)">⚠ ${attempts} occupant(s) have already attempted this quiz. If you change a correct answer, submitted scores are recalculated automatically. Avoid deleting questions while the quiz is live.</div>` : ''}
     <div class="grid" style="grid-template-columns:minmax(0,1fr) 340px;align-items:start" id="edGrid" lang="en-GB" spellcheck="true">
       <div>
         <div class="card" style="margin-bottom:16px">
@@ -224,6 +224,7 @@ async function renderEditor(id) {
             <label class="check"><input type="checkbox" id="f_shuffle" ${editor.shuffleQuestions ? 'checked' : ''}> 🔀 Hard shuffle question order (different for everyone)</label>
             <label class="check"><input type="checkbox" id="f_shopt" ${editor.shuffleOptions ? 'checked' : ''}> 🔀 Hard shuffle answer options (A–D) for each person</label>
             <label class="check"><input type="checkbox" id="f_lb" ${editor.showLeaderboard ? 'checked' : ''}> Show leaderboard &amp; count towards hall standings</label>
+            <label class="check" title="The overall Top 5 of the whole competition get winners' certificates"><input type="checkbox" id="f_overall" ${(editor.countsOverall !== undefined ? editor.countsOverall : editor.audience === 'both') ? 'checked' : ''}> 🏆 Counts towards the Overall Top 5 (winners' certificates)</label>
             <label class="check" id="shareWrap" ${editor.audience === 'both' ? 'hidden' : ''}><input type="checkbox" id="f_share" ${editor.shareQuestions !== false ? 'checked' : ''}> 💡 Share these questions with ${esc(otherHallName())}${isSuper() ? '' : ' Hall'} as suggestions</label>
           </div>
           <div class="hint" id="shareHint" ${editor.audience === 'both' ? 'hidden' : ''}>Shared questions (with answers) show up on the other hall admin's <b>Suggestions</b> page so they can reuse them. Untick to keep this quiz private.</div>
@@ -284,7 +285,9 @@ async function renderEditor(id) {
   bindDetail('#f_title', 'title'); bindDetail('#f_desc', 'description'); bindDetail('#f_time', 'timeLimit', v => parseInt(v, 10) || 1);
   bindDetail('#f_start', 'startAt', v => v ? new Date(v).toISOString() : null);
   bindDetail('#f_end', 'endAt', v => v ? new Date(v).toISOString() : null);
-  if ($('#f_aud')) $('#f_aud').addEventListener('change', e => { editor.audience = e.target.value; dirty = true; $('#shareWrap').hidden = $('#shareHint').hidden = editor.audience === 'both'; });
+  let overallTouched = editor.countsOverall !== undefined;
+  if ($('#f_aud')) $('#f_aud').addEventListener('change', e => { editor.audience = e.target.value; dirty = true; $('#shareWrap').hidden = $('#shareHint').hidden = editor.audience === 'both'; if (!overallTouched) $('#f_overall').checked = editor.audience === 'both'; });
+  $('#f_overall').addEventListener('change', e => { editor.countsOverall = e.target.checked; overallTouched = true; dirty = true; });
   $('#f_share').addEventListener('change', e => { editor.shareQuestions = e.target.checked; dirty = true; });
   $('#sugBtn').onclick = openSuggestionsModal;
   $('#engBtn').onclick = async () => {
@@ -823,7 +826,7 @@ function previewImport({ questions, warnings }, source, bankOpts) {
   const m = modal(`
     <h3>Import ${questions.length} question${questions.length > 1 ? 's' : ''}</h3>
     <p class="muted small">From ${esc(source)}</p>
-    ${warnings.length ? `<div class="error-box" style="background:rgba(252,209,22,.08);border-color:rgba(252,209,22,.3);color:var(--gold);max-height:120px;overflow:auto">${warnings.slice(0, 10).map(esc).join('<br>')}${warnings.length > 10 ? `<br>…and ${warnings.length - 10} more` : ''}</div>` : ''}
+    ${warnings.length ? `<div class="error-box" style="background:#2a2410;border-color:#FCD116;color:var(--gold);max-height:120px;overflow:auto">${warnings.slice(0, 10).map(esc).join('<br>')}${warnings.length > 10 ? `<br>…and ${warnings.length - 10} more` : ''}</div>` : ''}
     <div style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px 14px">
       ${questions.map((q, i) => `<div style="padding:10px 0;border-bottom:1px solid var(--border)">
         <b>${i + 1}. ${esc(q.text)}</b>
@@ -896,7 +899,6 @@ async function renderResults(id) {
       <div class="mid">VS</div>
       <div class="hall-score Mozambique"><img src="/img/mozambique.jpg" alt="" style="object-fit:cover"><div><div class="muted small">MOZAMBIQUE</div><div class="pts">${M.points}</div><div class="dim small">${M.participants} entries · avg ${M.average}%</div></div></div>
     </div>
-    <div id="certBanner"></div>
     ${d.distribution ? `<div class="card" style="margin-bottom:16px"><h3>🎲 Question variety</h3>
       <p class="muted small" style="margin:4px 0 10px">Each occupant got <b>${d.distribution.perPerson}</b> random questions out of a pool of <b>${d.distribution.pool}</b>.</p>
       <div class="grid g4">
@@ -919,21 +921,14 @@ async function renderResults(id) {
         <td>${a.correct != null ? `${a.correct}<span class="dim">/${a.questionCount}</span>` : `${a.answered}/${a.questionCount} answered`}</td><td>${fmtDuration(a.timeTakenSec)}</td>
         <td>${a.tabSwitches ? `<span style="color:${a.tabSwitches > 3 ? '#ff6b81' : 'var(--gold)'}">${a.tabSwitches}</span>` : '0'}</td>
         <td class="small">${a.submittedAt ? fmtDate(a.submittedAt) + `<div style="color:${a.submitReason === 'left_page' ? '#ff6b81' : 'var(--dim)'}">${REASON_LABEL[a.submitReason] || ''}</div>` : '—'}</td>
-        <td><div class="row" style="flex-wrap:nowrap">${a.submittedAt ? `<button class="btn sm" data-cert="${a.id}" title="View / print certificate">🎓</button>` : ''}<button class="btn danger sm" data-reset="${a.id}" data-name="${esc(a.name)}" title="Delete attempt so the occupant can retake">Reset</button></div></td></tr>`).join('')}
+        <td><div class="row" style="flex-wrap:nowrap"><button class="btn danger sm" data-reset="${a.id}" data-name="${esc(a.name)}" title="Delete attempt so the occupant can retake">Reset</button></div></td></tr>`).join('')}
       </tbody></table></div>` : `<div class="card empty">No attempts${s || h ? ' match your filter' : ' yet'}.</div>`;
-    $$('[data-cert]').forEach(b => b.onclick = async () => {
-      try { const { certificate } = await call('GET', `/api/admin/attempts/${b.dataset.cert}/certificate`); showCertificate(certificate); } catch (e) { toast(e.message, 'error'); }
-    });
     $$('[data-reset]').forEach(b => b.onclick = async () => {
       if (!(await confirmBox('Reset attempt?', `This deletes <b>${esc(b.dataset.name)}</b>'s attempt so they can take the quiz again.`, { okText: 'Reset', danger: true }))) return;
       try { await call('DELETE', `/api/admin/attempts/${b.dataset.reset}`); toast('Attempt reset.', 'success'); renderResults(id); } catch (e) { toast(e.message, 'error'); }
     });
   };
   $('#search').oninput = draw; $('#hallF').onchange = draw; $('#refresh').onclick = () => renderResults(id);
-  call('GET', '/api/admin/certificates').then(c => {
-    const q = c.quizzes.find(x => x.id === id); const box = $('#certBanner'); if (!q || !box) return;
-    box.innerHTML = `<div class="card tight spread" style="margin-bottom:16px;border-color:${q.approved ? 'rgba(63,224,181,.5)' : 'rgba(252,209,22,.45)'}"><div>🎓 <b>Certificates:</b> ${q.approved ? '<span class="chip ok">✓ Approved by both halls, occupants can download</span>' : `<span class="chip wait">⏳ Waiting for approval</span> ${HALLS_LIST.map(h => q.approvals[h] && q.approvals[h].valid ? `<span class="chip ok">✓ ${h}</span>` : `<span class="chip">${h} pending</span>`).join(' ')}`}</div><a class="btn sm ${q.needsMe ? 'primary' : ''}" href="#/admin/certificates/${id}">${q.needsMe ? 'Review & approve →' : 'Open →'}</a></div>`;
-  }).catch(() => {});
   $('#csv').onclick = () => downloadFile(`${d.quiz.title.replace(/[^a-z0-9]+/gi, '-')}-results.csv`, toCSV([
     ['Rank', 'Name', 'Matric No', 'Hall', 'Room', 'Department', 'Phone', 'Score', 'Total', 'Correct', 'Time (s)', 'Times left page', 'How submitted', 'Started', 'Submitted'],
     ...d.attempts.map(a => [a.rank ?? '', a.name, a.matricNo, a.hall, a.room, a.department, a.phone, a.score ?? '', a.total, a.correct ?? '', a.timeTakenSec ?? '', a.tabSwitches, REASON_LABEL[a.submitReason] || '', a.startedAt, a.submittedAt || 'In progress']),
@@ -1200,84 +1195,398 @@ function showCertificate(c) { Certificates.open(c); }
 /* -------------------------- CERTIFICATE APPROVAL (v1.5.1) -------------------------- */
 const HALLS_LIST = ['Angola', 'Mozambique'];
 const HALL_IMG = { Angola: '/img/angola-emblem.png', Mozambique: '/img/mozambique.jpg' };
-const CERT_KIND_LABEL = { first: '🥇 Recognition · 1st', second: '🥈 Recognition · 2nd', third: '🥉 Recognition · 3rd', fourth: '🎖 Recognition · 4th', fifth: '🎖 Recognition · 5th', participation: '📜 Participation' };
+const CERT_KIND_LABEL = { first: '🥇 Winner · 1st', second: '🥈 Winner · 2nd', third: '🥉 Winner · 3rd', fourth: '🎖 Winner · 4th', fifth: '🎖 Winner · 5th', participation: '📜 Participation' };
 const apprChip = (h, ap) => ap && ap.valid ? `<span class="chip ok">✓ ${h}</span>` : ap ? `<span class="chip wait" title="Results changed after approval">↻ ${h} again</span>` : `<span class="chip">⏳ ${h}</span>`;
 function maybeTour() {
   if (!admin || admin.tourSeen === Tour.VERSION || window.__adminTourShown) return;
   window.__adminTourShown = true;
   setTimeout(() => Tour.show('admin', { onDone: () => { admin.tourSeen = Tour.VERSION; call('POST', '/api/admin/tour-seen', { version: Tour.VERSION }).catch(() => {}); } }), 400);
 }
-async function renderCertificates() {
-  const main = shell('certificates');
+/* ------------------- CERTIFICATE DESIGN (v2.0): upload your own design ------------------- */
+const DESIGN_HELP = `<b>How to make a design:</b> In Canva, Word, PowerPoint or Photoshop, design an A4 certificate (landscape or portrait) with your logos, border, title and signatures,
+  but leave <b>empty space</b> where the details go (name, position, date…). Export it as <b>PNG or JPG</b> (at least 2000 pixels wide is best; a PDF must be saved as an image first).
+  Upload it here, drag the details into place, and save. The app fills in every occupant's details for you.`;
+const slotType = slot => (slot === 'award' ? 'award' : 'participation');
+const slotHall = slot => (slot.startsWith('participation_') ? slot.split('_')[1] : null);
+function sampleCert(slot) {
+  const now = new Date().toISOString(), year = new Date().getFullYear();
+  if (slotType(slot) === 'award') return { type: 'award', kind: 'first', status: 'approved', name: 'Adaeze Okafor', matricNo: 'ANG/22/001', hall: 'Angola', rank: 1, participants: 120, score: 87, total: 100, pct: 87, quizCount: 5,
+    approvals: [{ hall: 'Angola', by: 'ANG/26/27/002', at: now }, { hall: 'Mozambique', by: 'MOZ/20/27/002', at: now }], code: 'AMZ-SAMPLE01', date: now, year };
+  const hall = slotHall(slot) || 'Mozambique';
+  return { type: 'participation', kind: 'participation', status: 'approved', name: 'Feranmi Adeyemi', matricNo: 'MOZ/22/014', hall, issuer: hall, quizTitles: ['Round 1 General Knowledge', 'Round 2 Current Affairs', 'Science & Technology Quiz'], quizCount: 3, points: 42, possible: 60, pct: 70,
+    approvals: [{ hall, by: hall === 'Angola' ? 'ANG/26/27/002' : 'MOZ/20/27/002', at: now }], code: 'AMZ-SAMPLE02', date: now, year };
+}
+let fieldSeq = 0;
+const newField = (key, x, y, w, h, extra = {}) => ({ id: 'f' + Date.now().toString(36) + (fieldSeq++), key, x, y, w, h, color: '#111111', align: 'center', font: 'serif', bold: false, italic: false, upper: false, ...extra });
+function defaultFields(slot, W, H) {
+  const sq = (key, x, y, w) => newField(key, x, y, w, w * W / H); // square boxes
+  if (slotType(slot) === 'award') return [
+    newField('name', 0.2, 0.42, 0.6, 0.09, { bold: true, italic: true }),
+    newField('placeText', 0.3, 0.535, 0.4, 0.055, { bold: true, color: '#b8901d', upper: true }),
+    newField('score', 0.3, 0.6, 0.4, 0.035),
+    newField('date', 0.38, 0.88, 0.24, 0.035),
+    newField('code', 0.3, 0.935, 0.4, 0.022, { font: 'mono', color: '#555555' }),
+    sq('qr', 0.06, 0.76, 0.09), sq('stampAngola', 0.2, 0.7, 0.12), sq('stampMozambique', 0.68, 0.7, 0.12),
+  ];
+  return [
+    newField('name', 0.2, 0.42, 0.6, 0.09, { bold: true, italic: true }),
+    newField('hall', 0.3, 0.525, 0.4, 0.04),
+    newField('quizList', 0.15, 0.585, 0.7, 0.07, { bold: true }),
+    newField('date', 0.62, 0.84, 0.24, 0.035),
+    newField('code', 0.3, 0.935, 0.4, 0.022, { font: 'mono', color: '#555555' }),
+    sq('qr', 0.06, 0.76, 0.09), sq('stampIssuer', 0.2, 0.7, 0.12), newField('approverIssuer', 0.16, 0.86, 0.2, 0.03, { italic: true }),
+  ];
+}
+function readDesignFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('No file chosen.'));
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) return reject(new Error('Please choose a PNG or JPG image. If your design is a PDF, save or export it as a PNG first.'));
+    const fr = new FileReader();
+    fr.onerror = () => reject(new Error('Could not read the file.'));
+    fr.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('This image could not be opened.'));
+      img.onload = () => {
+        if (img.naturalWidth < 400 || img.naturalHeight < 300) return reject(new Error('The image is too small. Use at least 1200 pixels wide (2000+ is best for printing).'));
+        const k = Math.min(1, 2480 / Math.max(img.naturalWidth, img.naturalHeight));
+        const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+        const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+        let q = 0.92, data = cv.toDataURL('image/jpeg', q);
+        while (data.length > 7 * 1024 * 1024 && q > 0.4) { q -= 0.1; data = cv.toDataURL('image/jpeg', q); }
+        resolve({ image: data, width: cv.width, height: cv.height, small: img.naturalWidth < 1500 });
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+async function renderDesignTab() {
+  const box = $('#certTab');
   let d;
-  try { d = await call('GET', '/api/admin/certificates'); } catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  try { d = await call('GET', '/api/admin/cert-templates'); } catch (e) { box.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  if (!$('#certTab')) return;
+  box.innerHTML = `
+    <div class="card tight" style="margin-bottom:16px"><p class="small" style="margin:0">🎨 ${DESIGN_HELP}</p></div>
+    <div class="tpl-slots">${d.slots.map(s => { const t = s.template; return `
+      <div class="card tpl-slot">
+        <div class="spread" style="margin-bottom:10px"><b>${esc(s.label)}</b>${t ? (t.active ? '<span class="chip ok">✓ In use</span>' : '<span class="chip">Off</span>') : '<span class="chip">Built-in design</span>'}</div>
+        <div class="tpl-thumb">${t ? `<img src="/api/public/cert-template/${s.slot}?v=${t.version}" alt="">` : `<div class="dim small">${s.slot.startsWith('participation_') ? `No special design. ${esc(slotHall(s.slot))} Hall uses the “both halls” design${d.slots.find(x => x.slot === 'participation').template ? '' : ' (or the built-in one)'}.` : 'Using the built-in AngloMoz certificate.'}</div>`}</div>
+        ${t ? `<div class="dim small" style="margin:8px 0">${t.width} × ${t.height} px · ${t.fields.length} details placed · saved by ${esc(t.by)} · ${fmtDate(t.updatedAt)}</div>` : ''}
+        ${s.canEdit ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
+          <label class="btn sm ${t ? '' : 'primary'}" style="cursor:pointer">⬆ ${t ? 'Replace image' : 'Upload design'}<input type="file" accept="image/png,image/jpeg,image/webp" data-up="${s.slot}" hidden></label>
+          ${t ? `<button class="btn primary sm" data-edit="${s.slot}">✏️ Place details</button><button class="btn sm" data-prevt="${s.slot}">👁 Sample</button>
+          <button class="btn ghost sm" data-act="${s.slot}" data-on="${t.active ? 0 : 1}">${t.active ? 'Use built-in instead' : 'Use this design'}</button>
+          <button class="btn danger sm" data-del="${s.slot}">🗑</button>` : ''}</div>` : '<div class="dim small" style="margin-top:8px">🔒 Only the ' + esc(slotHall(s.slot) || '') + ' Hall admin or super admin can change this design.</div>'}
+      </div>`; }).join('')}</div>`;
+  const find = slot => d.slots.find(x => x.slot === slot);
+  $$('[data-up]').forEach(inp => inp.onchange = async () => {
+    const slot = inp.dataset.up, old = find(slot).template;
+    try {
+      toast('Preparing the image…');
+      const f = await readDesignFile(inp.files[0]);
+      if (f.small) toast('Tip: this image is quite small, so it may look blurry when printed. 2000+ pixels wide is best.', 'error', 6000);
+      const fields = old && old.fields.length ? old.fields : defaultFields(slot, f.width, f.height);
+      const r = await call('PUT', `/api/admin/cert-templates/${slot}`, { image: f.image, width: f.width, height: f.height, fields, active: true });
+      toast('Design uploaded. Now drag the details into place.', 'success', 4500);
+      renderTemplateEditor(slot, r.template);
+    } catch (e) { toast(e.message, 'error', 6000); inp.value = ''; }
+  });
+  $$('[data-edit]').forEach(b => b.onclick = () => renderTemplateEditor(b.dataset.edit, find(b.dataset.edit).template));
+  $$('[data-prevt]').forEach(b => b.onclick = () => { const t = find(b.dataset.prevt).template; Certificates.open({ ...sampleCert(b.dataset.prevt), template: t }); });
+  $$('[data-act]').forEach(b => b.onclick = async () => {
+    try { await call('PUT', `/api/admin/cert-templates/${b.dataset.act}`, { active: b.dataset.on === '1' }); toast(b.dataset.on === '1' ? 'Your design is now used.' : 'The built-in design is used again. Your design is kept.', 'success'); renderDesignTab(); } catch (e) { toast(e.message, 'error'); }
+  });
+  $$('[data-del]').forEach(b => b.onclick = async () => {
+    if (!(await confirmBox('Remove this design?', 'The certificates will go back to the built-in design (or the “both halls” design). You can upload it again any time.', { danger: true, okText: 'Remove' }))) return;
+    try { await call('DELETE', `/api/admin/cert-templates/${b.dataset.del}`); toast('Design removed.', 'success'); renderDesignTab(); } catch (e) { toast(e.message, 'error'); }
+  });
+}
+function renderTemplateEditor(slot, tpl) {
+  const box = $('#certTab'); if (!box) return;
+  const type = slotType(slot), sample = sampleCert(slot);
+  let fields = JSON.parse(JSON.stringify(tpl.fields || [])), selected = fields[0] ? fields[0].id : null, changed = false;
+  const avail = Object.entries(Certificates.FIELDS).filter(([, v]) => v.types === 'both' || v.types === type);
+  const label = k => (Certificates.FIELDS[k] || {}).label || k;
+  box.innerHTML = `
+    <div class="spread" style="margin-bottom:12px"><div><a href="javascript:void 0" id="tBack" class="muted small">← All designs</a><h2 style="margin:4px 0 0">✏️ Place the details</h2>
+      <div class="muted small">Drag a box to move it. Drag its corner ◢ to make it bigger or smaller (the text size follows the box height). Arrow keys nudge the selected box.</div></div>
+      <div class="row"><button class="btn" id="tPrev">👁 Preview with sample details</button><button class="btn primary" id="tSave">💾 Save design</button></div></div>
+    <div class="tpl-editor">
+      <div class="tpl-stage-wrap"><div class="tpl-stage" id="tStage" style="aspect-ratio:${tpl.width}/${tpl.height}"><img src="/api/public/cert-template/${slot}?v=${tpl.version}" alt="" draggable="false"><div id="tBoxes"></div></div></div>
+      <aside class="card tpl-side">
+        <div id="tProps"></div>
+        <h3 style="margin:16px 0 8px">Details on this certificate</h3>
+        <div id="tList"></div>
+        <div class="field" style="margin-top:10px"><select id="tAdd"><option value="">+ Add a detail…</option>${avail.map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select></div>
+      </aside>
+    </div>`;
+  const stage = $('#tStage');
+  const sel = () => fields.find(f => f.id === selected);
+  const isSquare = k => (Certificates.FIELDS[k] || {}).box === 'square';
+  const drawBoxes = () => {
+    const H = stage.clientHeight;
+    $('#tBoxes').innerHTML = fields.map(f => {
+      const val = isSquare(f.key) ? (f.key === 'qr' ? '▦ QR' : '◉ STAMP') : (Certificates.fieldValue(sample, f) || label(f.key));
+      const st = `left:${f.x * 100}%;top:${f.y * 100}%;width:${f.w * 100}%;height:${f.h * 100}%;`;
+      const ts = `font-family:${Certificates.FONT_CSS[f.font]};color:${f.color};font-weight:${f.bold ? 700 : 400};font-style:${f.italic ? 'italic' : 'normal'};text-align:${f.align};font-size:${Math.max(7, f.h * H * (isSquare(f.key) ? 0.18 : ['quizList', 'custom'].includes(f.key) ? 0.4 : 0.72))}px;${['quizList', 'custom'].includes(f.key) ? 'white-space:normal;' : ''}justify-content:${isSquare(f.key) ? 'center' : { left: 'flex-start', center: 'center', right: 'flex-end' }[f.align]}`;
+      return `<div class="tpl-box ${f.id === selected ? 'on' : ''} ${isSquare(f.key) ? 'sq' : ''}" data-id="${f.id}" style="${st}" title="${esc(label(f.key))}"><span style="${ts.replace(/"/g, "'")}">${esc(f.upper ? String(val).toUpperCase() : val)}</span><i class="tpl-h" data-h="${f.id}"></i></div>`;
+    }).join('');
+  };
+  const drawList = () => {
+    $('#tList').innerHTML = fields.length ? fields.map(f => `<div class="tpl-item ${f.id === selected ? 'on' : ''}" data-pick="${f.id}"><span>${esc(label(f.key))}${f.key === 'custom' && f.text ? `: <i>${esc(f.text.slice(0, 24))}</i>` : ''}</span><button class="btn ghost sm" data-rm="${f.id}" title="Remove">✕</button></div>`).join('') : '<div class="dim small">No details yet. Add some below.</div>';
+    const f = sel();
+    $('#tProps').innerHTML = f ? `<h3 style="margin:0 0 8px">${esc(label(f.key))}</h3>
+      ${f.key === 'custom' ? `<div class="field"><label>Text</label><input id="pText" value="${esc(f.text || '')}" maxlength="200" placeholder="e.g. Signed by the Hall Chairman"></div>` : ''}
+      ${isSquare(f.key) ? '<p class="dim small" style="margin:0">Drag the corner to change the size.</p>' : `
+      <div class="grid g2" style="gap:8px">
+        <div class="field" style="margin:0"><label>Font</label><select id="pFont">${[['serif', 'Classic (serif)'], ['sans', 'Modern (sans)'], ['script', 'Handwriting'], ['mono', 'Typewriter']].map(([v, n]) => `<option value="${v}" ${f.font === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0"><label>Colour</label><input type="color" id="pColor" value="${f.color}" style="height:42px;padding:4px"></div>
+      </div>
+      <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">
+        <div class="seg">${['left', 'center', 'right'].map(a => `<button type="button" data-al="${a}" class="${f.align === a ? 'on' : ''}">${{ left: '⇤', center: '↔', right: '⇥' }[a]}</button>`).join('')}</div>
+        <button type="button" class="btn sm ${f.bold ? 'primary' : ''}" data-tg="bold"><b>B</b></button>
+        <button type="button" class="btn sm ${f.italic ? 'primary' : ''}" data-tg="italic"><i>I</i></button>
+        <button type="button" class="btn sm ${f.upper ? 'primary' : ''}" data-tg="upper">AA</button>
+      </div>`}` : '<p class="dim small" style="margin:0">Click a box on the design to change it.</p>';
+    $$('[data-pick]').forEach(el => el.onclick = e => { if (e.target.closest('[data-rm]')) return; selected = el.dataset.pick; refresh(); });
+    $$('[data-rm]').forEach(b => b.onclick = () => { fields = fields.filter(x => x.id !== b.dataset.rm); if (selected === b.dataset.rm) selected = fields[0] ? fields[0].id : null; changed = true; refresh(); });
+    if (!f) return;
+    const set = (k, v) => { f[k] = v; changed = true; drawBoxes(); };
+    if ($('#pText')) $('#pText').oninput = e => { set('text', e.target.value); };
+    if ($('#pFont')) $('#pFont').onchange = e => set('font', e.target.value);
+    if ($('#pColor')) $('#pColor').oninput = e => set('color', e.target.value);
+    $$('[data-al]').forEach(b => b.onclick = () => { set('align', b.dataset.al); drawList(); });
+    $$('[data-tg]').forEach(b => b.onclick = () => { set(b.dataset.tg, !f[b.dataset.tg]); drawList(); });
+  };
+  const refresh = () => { drawBoxes(); drawList(); };
+  // dragging / resizing
+  let drag = null;
+  stage.addEventListener('pointerdown', e => {
+    const boxEl = e.target.closest('.tpl-box'); if (!boxEl) return;
+    e.preventDefault();
+    const f = fields.find(x => x.id === boxEl.dataset.id); if (!f) return;
+    if (selected !== f.id) { selected = f.id; refresh(); }
+    drag = { f, resize: !!e.target.closest('.tpl-h'), sx: e.clientX, sy: e.clientY, x: f.x, y: f.y, w: f.w, h: f.h, W: stage.clientWidth, H: stage.clientHeight };
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const { f, W, H } = drag, dx = (e.clientX - drag.sx) / W, dy = (e.clientY - drag.sy) / H;
+    if (drag.resize) {
+      f.w = Math.max(0.02, Math.min(1 - f.x, drag.w + dx));
+      f.h = isSquare(f.key) ? Math.min(1 - f.y, f.w * W / H) : Math.max(0.012, Math.min(1 - f.y, drag.h + dy));
+      if (isSquare(f.key)) f.w = f.h * H / W;
+    } else {
+      f.x = Math.max(0, Math.min(1 - f.w, drag.x + dx));
+      f.y = Math.max(0, Math.min(1 - f.h, drag.y + dy));
+    }
+    changed = true; drawBoxes();
+  });
+  const end = () => { drag = null; };
+  stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+  const onKey = e => {
+    if (!$('#tStage')) { document.removeEventListener('keydown', onKey); return; }
+    const f = sel(); if (!f || /input|select|textarea/i.test(document.activeElement.tagName) || document.querySelector('.modal-bg')) return;
+    const step = e.shiftKey ? 0.01 : 0.002, mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!mv) return;
+    e.preventDefault(); f.x = Math.max(0, Math.min(1 - f.w, f.x + mv[0])); f.y = Math.max(0, Math.min(1 - f.h, f.y + mv[1])); changed = true; drawBoxes();
+  };
+  document.addEventListener('keydown', onKey);
+  $('#tAdd').onchange = e => {
+    const k = e.target.value; if (!k) return;
+    const f = isSquare(k) ? newField(k, 0.44, 0.4, 0.12, 0.12 * tpl.width / tpl.height) : newField(k, 0.3, 0.45, 0.4, 0.05);
+    fields.push(f); selected = f.id; changed = true; e.target.value = ''; refresh();
+  };
+  $('#tPrev').onclick = () => Certificates.open({ ...sampleCert(slot), template: { ...tpl, fields } });
+  $('#tSave').onclick = async () => {
+    const btn = $('#tSave'); setBusy(btn, true, 'Saving…');
+    try { const r = await call('PUT', `/api/admin/cert-templates/${slot}`, { fields }); tpl = r.template; changed = false; toast('✓ Design saved. All certificates now use it.', 'success', 4000); }
+    catch (e) { toast(e.message, 'error'); }
+    setBusy(btn, false);
+  };
+  $('#tBack').onclick = async () => {
+    if (changed && !(await confirmBox('Leave without saving?', 'Your changes to the positions will be lost.', { danger: true, okText: 'Leave' }))) return;
+    renderDesignTab();
+  };
+  const img = stage.querySelector('img');
+  if (img.complete) refresh(); else img.onload = refresh;
+  window.addEventListener('resize', () => { if ($('#tStage')) drawBoxes(); });
+}
+
+/* ------------------- CERTIFICATES (v2.0): overall winners + participation ------------------- */
+// Podium: the first three winners in order (ties keep their real position number)
+const podiumHtml = rows => `<div class="podium">${[1, 0, 2].map(i => { const r = rows[i], slot = i + 1; return r ? `<div class="pod p${slot}"><div class="pod-medal">${PLACE_ICON(r.rank) || '🎖'}</div><b>${esc(r.name)}</b><div>${hallTag(r.hall)}</div><div class="gold" style="font-weight:800">${r.score} pts</div><div class="pod-step">${r.rank}</div></div>` : `<div class="pod p${slot} empty"><div class="pod-step">–</div></div>`; }).join('')}</div>`;
+const certRender = (type, occupantIds, preview) => call('POST', '/api/admin/certificates/render', { type, occupantIds, preview: !!preview }).then(d => d.certificates);
+const PLACE_ICON = r => (r <= 3 ? ['🥇', '🥈', '🥉'][r - 1] : r <= 5 ? '🎖' : '');
+// Let the admin pick a batch when there are many certificates to print
+function chooseBatch(list, size = 50) {
+  if (list.length <= size) return Promise.resolve(list);
+  return new Promise(resolve => {
+    const groups = [];
+    for (let i = 0; i < list.length; i += size) groups.push([i, Math.min(i + size, list.length)]);
+    const m = modal(`<h3>🖨 ${list.length} certificates</h3><p class="muted small">Printing many at once can be slow, especially on a phone. Print them in groups of ${size}:</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">${groups.map(([a, b], k) => `<button class="btn" data-g="${k}">${a + 1}–${b}</button>`).join('')}<button class="btn ghost" data-g="all">All ${list.length} at once</button></div>`,
+    { onClose: () => resolve(null) });
+    m.el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { m.el.remove(); resolve(b.dataset.g === 'all' ? list : list.slice(...groups[+b.dataset.g])); });
+  });
+}
+async function renderCertificates(tab) {
+  tab = ['participation', 'design'].includes(tab) ? tab : 'winners';
+  const main = shell('certificates');
+  let s;
+  try { s = await call('GET', '/api/admin/certificates'); } catch (e) { main.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  const mine = HALLS_LIST.includes(s.myHall) ? s.myHall : null;
   main.innerHTML = `
     <h1>🎓 Certificates</h1>
-    <p class="muted" style="margin-top:0">When a quiz closes, its certificates must be approved by <b>both</b> the Angola admin and the Mozambique admin before occupants can download them. The <b>top 5</b> get a Certificate of Recognition and everyone else gets a Certificate of Participation.${HALLS_LIST.includes(d.myHall) ? '' : ' <span class="gold">As super admin you can see the status and withhold certificates, but the approvals come from the two hall admins.</span>'}</p>
-    ${d.quizzes.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Quiz</th><th>Closed</th><th>Certificates</th><th>Approvals</th><th>Status</th><th></th></tr></thead>
-      <tbody>${d.quizzes.map(q => `<tr>
-        <td><b>${esc(q.title)}</b><div>${audienceTag(q.audience)}</div></td>
-        <td class="small">${q.endAt ? fmtDate(q.endAt) : '—'}</td>
-        <td><b>${q.recipients}</b> <span class="dim small">(${q.awards} recognition${q.withheld ? `, ${q.withheld} withheld` : ''})</span></td>
-        <td><div class="row" style="gap:6px">${HALLS_LIST.map(h => apprChip(h, q.approvals[h])).join('')}</div></td>
-        <td>${q.approved ? '<span class="badge open">Released</span>' : q.needsMe ? '<span class="badge upcoming">Needs your approval</span>' : '<span class="badge closed">Waiting</span>'}</td>
-        <td><a class="btn sm ${q.needsMe ? 'primary' : ''}" href="#/admin/certificates/${q.id}">${q.needsMe ? 'Review & approve' : 'Open'}</a></td></tr>`).join('')}
-      </tbody></table></div>`
-      : `<div class="card empty"><div class="big">🎓</div><h3>No certificates yet</h3><p>Certificates appear here after a quiz closes and has at least one submission.</p></div>`}`;
+    <p class="muted" style="margin-top:0;max-width:860px">Two kinds of certificate for the whole competition. <b>Winners (overall 1st–5th)</b> get a Certificate of Recognition, approved by <b>both</b> the Angola and Mozambique admins. <b>Every occupant who took at least one quiz</b> gets a Certificate of Participation from their own hall, approved by <b>their own hall admin</b>. Approved certificates can be printed one per A4 page.${mine ? '' : ' <span class="gold">As super admin you can see everything, withhold awards and remove approvals, but approvals come from the hall admins.</span>'}</p>
+    <div class="cert-tabs">
+      <a href="#/admin/certificates/winners" class="${tab === 'winners' ? 'on' : ''}">🏆 Overall winners (Top ${s.topAwards}) ${s.awards.needsMe ? '<span class="nav-badge">1</span>' : s.awards.approved ? '<span class="chip ok">✓ Released</span>' : ''}</a>
+      <a href="#/admin/certificates/participation" class="${tab === 'participation' ? 'on' : ''}">📜 Participation${mine ? ` · ${mine}` : ''} ${mine && s.participation.pending ? `<span class="nav-badge">${s.participation.pending}</span>` : `<span class="dim small">${s.participation.approved}/${s.participation.eligible}</span>`}</a>
+      <a href="#/admin/certificates/design" class="${tab === 'design' ? 'on' : ''}">🎨 Certificate design</a>
+    </div>
+    <div id="certTab"><div class="loading"><span class="spinner"></span></div></div>`;
+  if (tab === 'winners') renderWinnersTab(mine); else if (tab === 'design') renderDesignTab(); else renderParticipationTab(mine);
 }
-async function renderCertDetail(id) {
-  const main = shell('certificates');
+
+async function renderWinnersTab(mine) {
+  const box = $('#certTab');
   let d;
-  try { d = await call('GET', `/api/admin/certificates/${id}`); } catch (e) { main.innerHTML = `<a href="#/admin/certificates" class="muted small">← All certificates</a><div class="error-box" style="margin-top:10px">${esc(e.message)}</div>`; return; }
-  const mine = HALLS_LIST.includes(d.myHall) ? d.myHall : null;
+  try { d = await call('GET', '/api/admin/certificates/awards'); } catch (e) { box.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  if (!$('#certTab')) return;
+  const active = d.top.filter(r => !r.withheld);
   const myAp = mine && d.approvals[mine];
-  const active = d.rows.filter(r => !r.withheld);
-  main.innerHTML = `
-    <a href="#/admin/certificates" class="muted small">← All certificates</a>
-    <div class="spread" style="margin:6px 0 16px"><div><h1 style="margin-bottom:4px">🎓 ${esc(d.quiz.title)}</h1><div class="row muted small">${audienceTag(d.quiz.audience)} <span>Closed ${d.quiz.endAt ? fmtDate(d.quiz.endAt) : ''}</span> <span>· ${active.length} certificate${active.length === 1 ? '' : 's'}</span></div></div>
-      ${d.approved ? '<span class="badge open" style="font-size:.9rem">✓ Released to occupants</span>' : '<span class="badge upcoming" style="font-size:.9rem">⏳ Not released yet</span>'}</div>
-    ${!d.quiz.showLeaderboard ? `<div class="error-box" style="background:rgba(252,209,22,.08);border-color:rgba(252,209,22,.3);color:var(--gold)">This quiz has the leaderboard turned off, so there are no positions. Everyone gets a Certificate of Participation.</div>` : ''}
+  const reload = () => renderCertificates('winners');
+  box.innerHTML = `
+    <div class="spread" style="margin:4px 0 14px"><div class="muted small">Ranked by <b>total points</b> from <b>${d.quizzes.length}</b> closed quiz${d.quizzes.length === 1 ? '' : 'zes'} that count towards the overall ranking (ties: less total time wins) · ${d.participants} occupant${d.participants === 1 ? '' : 's'} ranked</div>
+      ${d.approved ? `<span class="badge open" style="font-size:.9rem">✓ Released ${fmtDate(d.releasedAt)}</span>` : '<span class="badge upcoming" style="font-size:.9rem">⏳ Not released yet</span>'}</div>
+    ${d.notClosed.length ? `<div class="error-box" style="background:#2a2410;border-color:#FCD116;color:var(--gold)">⚠ <b>${d.notClosed.length}</b> quiz${d.notClosed.length === 1 ? '' : 'zes'} that count towards the overall ranking ${d.notClosed.length === 1 ? 'has' : 'have'} not closed yet: ${d.notClosed.map(q => `<b>${esc(q.title)}</b> (${q.status})`).join(', ')}. When ${d.notClosed.length === 1 ? 'it closes' : 'they close'}, the ranking can change and both halls will have to approve again. The best time to approve is after the <b>last quiz</b> closes.</div>` : ''}
+    ${d.top.length ? `
     <div class="appr-grid" style="margin-bottom:16px">${HALLS_LIST.map(h => { const ap = d.approvals[h]; return `
       <div class="appr ${ap && ap.valid ? 'ok' : ap ? 'stale' : ''}"><img src="${HALL_IMG[h]}" alt="" style="${h === 'Mozambique' ? 'object-fit:cover' : ''}">
         <div><div class="muted small">${h.toUpperCase()} HALL ADMIN</div>
-        ${ap && ap.valid ? `<b style="color:#3fe0b5">✓ Approved</b><div class="dim small">by ${esc(ap.by)} · ${fmtDate(ap.at)}</div>` : ap ? `<b class="gold">↻ Needs approval again</b><div class="dim small">Results changed after ${esc(ap.by)} approved</div>` : `<b>⏳ Waiting for approval</b>`}</div></div>`; }).join('')}</div>
+        ${ap && ap.valid ? `<b style="color:#3fe0b5">✓ Approved</b><div class="dim small">by ${esc(ap.by)} · ${fmtDate(ap.at)}</div>` : ap ? `<b class="gold">↻ Needs approval again</b><div class="dim small">The ranking changed after ${esc(ap.by)} approved</div>` : `<b>⏳ Waiting for approval</b>`}</div></div>`; }).join('')}</div>
     <div class="card tight" style="margin-bottom:16px"><div class="spread">
-      <div class="small muted" style="max-width:640px">${mine ? (myAp && myAp.valid ? `You approved this list for <b>${mine}</b>. ${d.approved ? 'Both halls have approved, so occupants can now download their certificates.' : `It will be released once the <b>${HALLS_LIST.find(h => h !== mine)}</b> admin also approves.`}` : `Check the names, positions and scores below. Untick anyone who should <b>not</b> get a certificate (e.g. cheating), then approve for <b>${mine}</b>.`) : 'Only the Angola and Mozambique hall admins can approve. You can withhold certificates, or remove a hall\u2019s approval if something needs to be checked again.'}</div>
-      <div class="row">${mine ? (myAp && myAp.valid ? `<button class="btn danger sm" id="unappr">Remove my approval</button>` : `<button class="btn primary" id="appr" ${active.length ? '' : 'disabled'}>✓ Approve for ${mine}</button>`) : HALLS_LIST.filter(h => d.approvals[h]).map(h => `<button class="btn danger sm" data-unh="${h}">Remove ${h} approval</button>`).join('')}</div>
+      <div class="small muted" style="max-width:620px">${mine ? (myAp && myAp.valid ? `You approved the overall Top ${d.topAwards} for <b>${mine}</b>. ${d.approved ? 'Both halls have approved, so the winners can now download and print their certificates.' : `They will be released once the <b>${HALLS_LIST.find(h => h !== mine)}</b> admin also approves.`}` : `Check the winners below. Untick anyone who should <b>not</b> get a winner's certificate (e.g. cheating), then approve for <b>${mine}</b>.`) : 'Only the Angola and Mozambique hall admins can approve. You can withhold a certificate or remove a hall\u2019s approval.'}</div>
+      <div class="row">${d.approved ? `<button class="btn" id="printWin">🖨 Print winners' certificates</button>` : ''}${mine ? (myAp && myAp.valid ? `<button class="btn danger sm" id="unappr">Remove my approval</button>` : `<button class="btn primary" id="appr" ${active.length ? '' : 'disabled'}>✓ Approve Top ${d.topAwards} for ${mine}</button>`) : HALLS_LIST.filter(h => d.approvals[h]).map(h => `<button class="btn danger sm" data-unh="${h}">Remove ${h} approval</button>`).join('')}</div>
     </div></div>
-    ${d.rows.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Give</th><th>Position</th><th>Name</th><th>Matric no</th><th>Hall</th><th>Score</th><th>Certificate</th><th></th></tr></thead>
-      <tbody>${d.rows.map(r => `<tr class="${r.withheld ? 'withheld' : ''}">
-        <td><input type="checkbox" data-wh="${r.attemptId}" ${r.withheld ? '' : 'checked'} title="Untick to withhold this certificate"></td>
-        <td><b>${r.rank ? (r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : r.rank) : '—'}</b></td>
-        <td>${esc(r.name)}</td><td class="mono">${esc(r.matricNo)}</td><td>${hallTag(r.hall)}</td>
-        <td><b class="gold">${r.score}</b><span class="dim">/${r.total}</span> <span class="dim small">${r.pct}%</span></td>
+    ${podiumHtml(active)}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Give</th><th>Position</th><th>Name</th><th>Matric no</th><th>Hall</th><th>Total score</th><th>Quizzes</th><th>Certificate</th><th></th></tr></thead>
+      <tbody>${d.top.map(r => `<tr class="${r.withheld ? 'withheld' : ''}">
+        <td><input type="checkbox" data-wh="${r.occupantId}" ${r.withheld ? '' : 'checked'} title="Untick to withhold this certificate"></td>
+        <td><b>${PLACE_ICON(r.rank)} ${r.rank}</b></td><td>${esc(r.name)}</td><td class="mono">${esc(r.matricNo)}</td><td>${hallTag(r.hall)}</td>
+        <td><b class="gold">${r.score}</b><span class="dim">/${r.total}</span> <span class="dim small">${r.pct}%</span></td><td>${r.quizzes}</td>
         <td>${r.withheld ? '<span class="dim">Withheld</span>' : CERT_KIND_LABEL[r.kind]}</td>
-        <td><button class="btn sm" data-prev="${r.attemptId}" title="Preview">👁 Preview</button></td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="card empty">No submissions.</div>'}`;
+        <td><button class="btn sm" data-prev="${r.occupantId}">👁 Preview</button></td></tr>`).join('')}
+        ${d.next.length ? `<tr><td colspan="9" class="dim small" style="background:#16171b">Next in line (no winner's certificate)</td></tr>${d.next.map(r => `<tr class="withheld"><td></td><td>${r.rank}</td><td>${esc(r.name)}</td><td class="mono">${esc(r.matricNo)}</td><td>${hallTag(r.hall)}</td><td>${r.score}/${r.total}</td><td>${r.quizzes}</td><td>📜 Participation only</td><td></td></tr>`).join('')}` : ''}
+      </tbody></table></div>
+    <details class="card tight" style="margin-top:16px"><summary class="small"><b>Quizzes counted (${d.quizzes.length})</b> <span class="muted">· change this with “🏆 Counts towards the Overall Top 5” in each quiz’s settings</span></summary>
+      <div class="row" style="gap:6px;margin-top:10px">${d.quizzes.map(q => `<span class="chip">${esc(q.title)}</span>`).join('') || '<span class="dim small">None yet</span>'}</div></details>`
+    : `<div class="card empty"><div class="big">🏆</div><h3>No overall ranking yet</h3><p>The overall Top ${d.topAwards} appear here after at least one quiz that counts towards the overall ranking has closed and has submissions.</p></div>`}`;
   if ($('#appr')) $('#appr').onclick = async () => {
-    const rec = active.filter(r => r.kind !== 'participation').length;
-    if (!(await confirmBox(`Approve for ${mine}?`, `You are approving <b>${active.length}</b> certificate(s): <b>${rec}</b> Certificate${rec === 1 ? '' : 's'} of Recognition and <b>${active.length - rec}</b> of Participation.${d.rows.length - active.length ? ` ${d.rows.length - active.length} withheld.` : ''}`, { okText: 'Approve' }))) return;
-    try { const r = await call('POST', `/api/admin/certificates/${id}/approve`, { hash: d.hash }); toast(r.approved ? '🎉 Both halls approved. Certificates are now released!' : 'Approved. Waiting for the other hall admin.', 'success', 5000); renderCertDetail(id); }
-    catch (e) { toast(e.message, 'error'); if (e.code === 'STALE' || /changed/.test(e.message)) renderCertDetail(id); }
+    if (!(await confirmBox(`Approve the overall Top ${d.topAwards} for ${mine}?`, `You are approving <b>${active.length}</b> winner's certificate${active.length === 1 ? '' : 's'}:<br>${active.map(r => `${PLACE_ICON(r.rank)} <b>${esc(r.name)}</b> (${esc(r.hall)}) · ${r.score} pts`).join('<br>')}${d.top.length - active.length ? `<br><span class="dim">${d.top.length - active.length} withheld</span>` : ''}`, { okText: 'Approve' }))) return;
+    try { const r = await call('POST', '/api/admin/certificates/awards/approve', { hash: d.hash }); if (r.approved) { toast("🎉 Both halls approved. The winners' certificates are released!", 'success', 5000); Certificates.celebrate(); } else toast('Approved. Waiting for the other hall admin.', 'success', 5000); reload(); }
+    catch (e) { toast(e.message, 'error'); if (e.data && e.data.code === 'STALE') reload(); }
   };
   if ($('#unappr')) $('#unappr').onclick = async () => {
-    if (!(await confirmBox('Remove your approval?', 'Certificates will be hidden from occupants again until both halls approve.', { danger: true, okText: 'Remove' }))) return;
-    try { await call('POST', `/api/admin/certificates/${id}/unapprove`); toast('Approval removed.', 'success'); renderCertDetail(id); } catch (e) { toast(e.message, 'error'); }
+    if (!(await confirmBox('Remove your approval?', "The winners' certificates will be hidden again until both halls approve.", { danger: true, okText: 'Remove' }))) return;
+    try { await call('POST', '/api/admin/certificates/awards/unapprove'); toast('Approval removed.', 'success'); reload(); } catch (e) { toast(e.message, 'error'); }
   };
   $$('[data-unh]').forEach(b => b.onclick = async () => {
     if (!(await confirmBox(`Remove ${b.dataset.unh} approval?`, `The ${esc(b.dataset.unh)} admin will need to approve again.`, { danger: true, okText: 'Remove' }))) return;
-    try { await call('POST', `/api/admin/certificates/${id}/unapprove`, { hall: b.dataset.unh }); toast('Approval removed.', 'success'); renderCertDetail(id); } catch (e) { toast(e.message, 'error'); }
+    try { await call('POST', '/api/admin/certificates/awards/unapprove', { hall: b.dataset.unh }); toast('Approval removed.', 'success'); reload(); } catch (e) { toast(e.message, 'error'); }
   });
   $$('[data-wh]').forEach(cb => cb.onchange = async () => {
     const anyAp = HALLS_LIST.some(h => d.approvals[h] && d.approvals[h].valid);
     if (anyAp && !(await confirmBox(cb.checked ? 'Give this certificate?' : 'Withhold this certificate?', 'Changing the list means <b>both halls must approve again</b>.', { okText: 'Continue' }))) { cb.checked = !cb.checked; return; }
-    try { await call('POST', `/api/admin/certificates/${id}/withhold`, { attemptId: cb.dataset.wh, withheld: !cb.checked }); renderCertDetail(id); } catch (e) { toast(e.message, 'error'); cb.checked = !cb.checked; }
+    try { await call('POST', '/api/admin/certificates/awards/withhold', { occupantId: cb.dataset.wh, withheld: !cb.checked }); reload(); } catch (e) { toast(e.message, 'error'); cb.checked = !cb.checked; }
   });
   $$('[data-prev]').forEach(b => b.onclick = async () => {
-    try { const { certificate } = await call('GET', `/api/admin/attempts/${b.dataset.prev}/certificate`); showCertificate(certificate); } catch (e) { toast(e.message, 'error'); }
+    try { const [c] = await certRender('award', [b.dataset.prev], true); if (c) Certificates.open(c); else toast('Nothing to preview.', 'error'); } catch (e) { toast(e.message, 'error'); }
   });
+  if ($('#printWin')) $('#printWin').onclick = async () => {
+    try { Certificates.printMany(await certRender('award', []), { title: "winners' certificates" }); } catch (e) { toast(e.message, 'error'); }
+  };
+}
+
+async function renderParticipationTab(mine) {
+  const box = $('#certTab');
+  const hallSel = mine || window.__certHall || 'all';
+  let d;
+  try { d = await call('GET', `/api/admin/certificates/participation${mine ? '' : `?hall=${hallSel}`}`); } catch (e) { box.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  if (!$('#certTab')) return;
+  const reload = () => renderCertificates('participation');
+  const approved = d.rows.filter(r => r.approval), pending = d.rows.filter(r => !r.approval);
+  const sel = new Set();
+  box.innerHTML = `
+    <div class="grid g3" style="margin:4px 0 16px">
+      <div class="card stat"><div class="v">${d.rows.length}</div><div class="l">Took at least one quiz</div></div>
+      <div class="card stat"><div class="v" style="color:#3fe0b5">${approved.length}</div><div class="l">✓ Approved</div></div>
+      <div class="card stat"><div class="v gold">${pending.length}</div><div class="l">⏳ Waiting for ${mine ? 'you' : 'the hall admin'}</div></div>
+    </div>
+    <div class="card tight" style="margin-bottom:14px"><div class="spread">
+      <div class="small muted" style="max-width:560px">${mine ? `You approve the Certificates of Participation for <b>${mine} Hall</b> occupants. Approve them one by one or all at once. Occupants can download and print theirs as soon as you approve.` : 'Each hall admin approves the participation certificates of their own hall. You can view, print and remove approvals.'}</div>
+      <div class="row">${mine && pending.length ? `<button class="btn primary" id="apprAll">✓ Approve all pending (${pending.length})</button>` : ''}<button class="btn" id="printAll" ${approved.length ? '' : 'disabled'}>🖨 Print all approved (${approved.length})</button></div>
+    </div></div>
+    <div class="toolbar">
+      <input id="pSearch" placeholder="Search name, matric no or room…">
+      <select id="pStatus"><option value="">All</option><option value="pending">⏳ Pending</option><option value="approved">✓ Approved</option></select>
+      ${mine ? '' : `<select id="pHall"><option value="all">Both halls</option><option ${hallSel === 'Angola' ? 'selected' : ''}>Angola</option><option ${hallSel === 'Mozambique' ? 'selected' : ''}>Mozambique</option></select>`}
+    </div>
+    <div class="row" id="selBar" style="margin:0 0 10px;gap:8px;display:none"><b class="small" id="selN"></b>${mine ? '<button class="btn primary sm" id="selAppr">✓ Approve selected</button>' : ''}<button class="btn sm" id="selPrint">🖨 Print selected</button><button class="btn danger sm" id="selUn">Remove approval</button></div>
+    <div id="pTbl"></div>`;
+  const filtered = () => {
+    const q = $('#pSearch').value.trim().toLowerCase(), st = $('#pStatus').value;
+    return d.rows.filter(r => (!st || (st === 'approved') === !!r.approval) && (!q || [r.name, r.matricNo, r.room].some(v => String(v || '').toLowerCase().includes(q))));
+  };
+  const syncSel = () => {
+    $('#selBar').style.display = sel.size ? 'flex' : 'none'; $('#selN').textContent = `${sel.size} selected`;
+    const all = $('#pAll'); if (all) { const ids = filtered().map(r => r.occupantId); all.checked = ids.length > 0 && ids.every(id => sel.has(id)); }
+  };
+  const draw = () => {
+    const rows = filtered();
+    $('#pTbl').innerHTML = rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th><input type="checkbox" id="pAll" title="Select all shown"></th><th>Name</th><th>Matric no</th>${mine ? '' : '<th>Hall</th>'}<th>Room</th><th>Quizzes</th><th>Points</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td><input type="checkbox" data-sel="${r.occupantId}" ${sel.has(r.occupantId) ? 'checked' : ''}></td>
+        <td><b>${esc(r.name)}</b></td><td class="mono">${esc(r.matricNo)}</td>${mine ? '' : `<td>${hallTag(r.hall)}</td>`}<td>${esc(r.room || '')}</td>
+        <td>${r.quizzes}</td><td><b class="gold">${r.points}</b><span class="dim">/${r.possible}</span></td>
+        <td>${r.approval ? `<span class="chip ok" title="by ${esc(r.approval.by)} · ${esc(fmtDate(r.approval.at))}">✓ Approved</span><div class="dim small">${esc(r.approval.by)}</div>` : '<span class="chip wait">⏳ Pending</span>'}</td>
+        <td><div class="row" style="flex-wrap:nowrap;gap:6px">${mine && !r.approval ? `<button class="btn primary sm" data-ap1="${r.occupantId}">✓ Approve</button>` : ''}<button class="btn sm" data-pv="${r.occupantId}" title="Preview / print">👁</button></div></td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="card empty"><div class="big">📜</div><h3>${d.rows.length ? 'No one matches your filter' : 'No participants yet'}</h3><p>${d.rows.length ? '' : 'Occupants appear here as soon as they submit their first quiz.'}</p></div>`;
+    $$('[data-sel]').forEach(cb => cb.onchange = () => { cb.checked ? sel.add(cb.dataset.sel) : sel.delete(cb.dataset.sel); syncSel(); });
+    if ($('#pAll')) $('#pAll').onchange = e => { rows.forEach(r => e.target.checked ? sel.add(r.occupantId) : sel.delete(r.occupantId)); draw(); };
+    $$('[data-ap1]').forEach(b => b.onclick = async () => {
+      setBusy(b, true, '…');
+      try { await call('POST', '/api/admin/certificates/participation/approve', { occupantIds: [b.dataset.ap1] }); toast('Approved ✓', 'success'); reload(); } catch (e) { toast(e.message, 'error'); setBusy(b, false); }
+    });
+    $$('[data-pv]').forEach(b => b.onclick = async () => {
+      try { const [c] = await certRender('participation', [b.dataset.pv], true); if (c) Certificates.open(c); } catch (e) { toast(e.message, 'error'); }
+    });
+    syncSel();
+  };
+  $('#pSearch').oninput = draw; $('#pStatus').onchange = draw;
+  if ($('#pHall')) $('#pHall').onchange = e => { window.__certHall = e.target.value; reload(); };
+  const approveIds = async (ids, label) => {
+    if (!ids.length) return toast('Nothing to approve.', 'error');
+    if (!(await confirmBox(`Approve ${ids.length} certificate${ids.length === 1 ? '' : 's'}?`, `${label} Certificate${ids.length === 1 ? '' : 's'} of Participation from <b>${mine} Hall</b>. The occupants can download and print them straight away.`, { okText: 'Approve' }))) return;
+    try { const r = await call('POST', '/api/admin/certificates/participation/approve', { occupantIds: ids }); toast(`✓ ${r.changed} approved${r.skipped ? ` · ${r.skipped} skipped` : ''}`, 'success', 4500); reload(); } catch (e) { toast(e.message, 'error'); }
+  };
+  const printIds = async ids => {
+    if (!ids.length) return toast('There are no approved certificates to print. Approve them first.', 'error');
+    try { const list = await certRender('participation', ids); const batch = await chooseBatch(list); if (batch) Certificates.printMany(batch, { title: 'Certificates of Participation' }); } catch (e) { toast(e.message, 'error'); }
+  };
+  if ($('#apprAll')) $('#apprAll').onclick = () => approveIds(pending.map(r => r.occupantId), 'All pending');
+  $('#printAll').onclick = () => printIds(approved.map(r => r.occupantId));
+  if ($('#selAppr')) $('#selAppr').onclick = () => approveIds([...sel].filter(id => pending.some(r => r.occupantId === id)), 'The selected');
+  $('#selPrint').onclick = () => printIds([...sel].filter(id => approved.some(r => r.occupantId === id)));
+  $('#selUn').onclick = async () => {
+    const ids = [...sel].filter(id => approved.some(r => r.occupantId === id));
+    if (!ids.length) return toast('None of the selected certificates are approved.', 'error');
+    if (!(await confirmBox(`Remove ${ids.length} approval${ids.length === 1 ? '' : 's'}?`, 'These occupants will no longer be able to download their Certificate of Participation until it is approved again.', { danger: true, okText: 'Remove' }))) return;
+    try { const r = await call('POST', '/api/admin/certificates/participation/unapprove', { occupantIds: ids }); toast(`${r.changed} approval(s) removed.`, 'success'); reload(); } catch (e) { toast(e.message, 'error'); }
+  };
+  draw();
 }
 
 /* -------------------------- OCCUPANTS -------------------------- */
@@ -1434,7 +1743,7 @@ async function route() {
   if (page === 'occupants') return renderOccupants();
   if (page === 'suggestions') return renderSuggestions();
   if (page === 'bank') return renderBank();
-  if (page === 'certificates') return id ? renderCertDetail(id) : renderCertificates();
+  if (page === 'certificates') return renderCertificates(id);
   if (page === 'settings') return renderSettings();
   return renderDashboard();
 }

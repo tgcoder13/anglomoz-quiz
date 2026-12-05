@@ -88,7 +88,14 @@ function migrate(d) {
     if (q.shareQuestions === undefined) { q.shareQuestions = true; changed = true; }
     if (q.questionsPerAttempt === undefined) { q.questionsPerAttempt = 0; changed = true; }   // 0 = everyone gets every question
     if (q.shuffleOptions === undefined) { q.shuffleOptions = false; changed = true; }
+    if (q.countsOverall === undefined) { q.countsOverall = q.audience === 'both'; changed = true; } // v2.0
   }
+  // v2.0 competition certificates
+  if (!d.certs || typeof d.certs !== 'object') { d.certs = {}; changed = true; }
+  if (!d.certs.awardApprovals) { d.certs.awardApprovals = {}; changed = true; }
+  if (!Array.isArray(d.certs.awardWithheld)) { d.certs.awardWithheld = []; changed = true; }
+  if (!d.certs.participation) { d.certs.participation = {}; changed = true; }
+  if (!Array.isArray(d.certTemplates)) { d.certTemplates = []; changed = true; } // v2.0 uploaded certificate designs
   if (!Array.isArray(d.bank)) { d.bank = []; changed = true; }                // question bank
   if (!Array.isArray(d.removed)) { d.removed = []; changed = true; }          // deleted occupants (blocked from signing up again)
   if (!d.dismissed || typeof d.dismissed !== 'object') { d.dismissed = {}; changed = true; } // dismissed suggestions per hall
@@ -416,6 +423,7 @@ function sanitizeQuizInput(body, admin) {
       strictMode: body.strictMode !== false,
       shareQuestions: body.shareQuestions !== false,
       showLeaderboard: body.showLeaderboard !== false,
+      countsOverall: body.countsOverall !== undefined ? !!body.countsOverall : audience === 'both',
       questions,
     },
   };
@@ -484,14 +492,16 @@ app.post('/api/admin/restore', express.json({ limit: '60mb' }), (req, res, next)
   if (!d || !['admins', 'occupants', 'quizzes', 'attempts'].every(k => Array.isArray(d[k])) || !d.admins.length)
     return res.status(400).json({ error: 'This is not a valid AngloMoz backup file.' });
   if (!d.admins.every(a => a && a.id && a.username && a.salt && a.hash)) return res.status(400).json({ error: 'The backup file is damaged (admin accounts are incomplete).' });
-  const restored = { secret: db.secret, admins: d.admins, occupants: d.occupants, quizzes: d.quizzes, attempts: d.attempts, removed: d.removed || [], dismissed: d.dismissed || {}, dictionary: d.dictionary || [], bank: Array.isArray(d.bank) ? d.bank : [] };
+  const restored = { secret: db.secret, admins: d.admins, occupants: d.occupants, quizzes: d.quizzes, attempts: d.attempts, removed: d.removed || [], dismissed: d.dismissed || {}, dictionary: d.dictionary || [], bank: Array.isArray(d.bank) ? d.bank : [], certs: d.certs, certTemplates: Array.isArray(d.certTemplates) ? d.certTemplates : [] };
   migrate(restored);
   db = restored;
   saveDb();
   console.log(`[restore] ${req.admin.username} restored a backup: ${db.occupants.length} occupants, ${db.quizzes.length} quizzes, ${db.attempts.length} attempts`);
   res.json({ ok: true, counts: { occupants: db.occupants.length, quizzes: db.quizzes.length, attempts: db.attempts.length } });
 });
-app.use(express.json({ limit: '2mb', type: ['application/json', 'text/plain'] }));
+const jsonSmall = express.json({ limit: '2mb', type: ['application/json', 'text/plain'] });
+// Certificate design uploads carry an image, so they get their own bigger limit (see cert-templates below)
+app.use((req, res, next) => (req.method === 'PUT' && req.path.startsWith('/api/admin/cert-templates/') ? next() : jsonSmall(req, res, next)));
 // Simple request log (helps diagnose problems)
 app.use((req, res, next) => {
   const t = Date.now();
@@ -512,7 +522,7 @@ app.get('/api/public/overview', (req, res) => {
     .sort((a, b) => new Date(a.startAt || 0) - new Date(b.startAt || 0))
     .slice(0, 5)
     .map(q => ({ title: q.title, status: quizStatus(q, now), startAt: q.startAt, endAt: q.endAt, timeLimit: q.timeLimit }));
-  res.json({ halls: hallStandings(), quizzes, serverNow: now });
+  res.json({ halls: hallStandings(), quizzes, champions: officialChampions(), serverNow: now });
 });
 
 /* Occupant auth */
@@ -579,6 +589,10 @@ app.get('/api/occupant/home', auth('occupant'), (req, res) => {
     standings: hallStandings(),
     hallRanking: ranking.slice(0, 50),
     myRank: mine ? { rank: mine.rank, score: mine.score, total: mine.total, quizzes: mine.quizzes, of: ranking.length } : null,
+    overall: (() => { const st = awardState(); const meRow = st.rows.find(r => r.occupantId === me.id);
+      return { approved: st.approved, closedQuizzes: st.quizzes.length, stillOpen: st.notClosed.length, topAwards: TOP_AWARDS, of: st.participants,
+        rows: st.rows.slice(0, 10).map(r => ({ rank: r.rank, name: r.name, hall: r.hall, score: r.score, total: r.total, quizzes: r.quizzes, me: r.occupantId === me.id })),
+        me: meRow ? { rank: meRow.rank, score: meRow.score, total: meRow.total, quizzes: meRow.quizzes, me: true, name: meRow.name, hall: meRow.hall } : null }; })(),
     badges: { earned: badges.filter(b => b.earned).map(b => ({ id: b.id, icon: b.icon, name: b.name })), total: badges.length },
     boards: counted
       .filter(q => quizStatus(q) !== 'upcoming')
@@ -691,10 +705,8 @@ app.get('/api/occupant/attempts/:id/result', auth('occupant'), (req, res) => {
   // Badges unlocked by this quiz
   const before = new Set(computeBadges(req.occupant, a.id).filter(b => b.earned).map(b => b.id));
   out.newBadges = computeBadges(req.occupant).filter(b => b.earned && !before.has(b.id) && b.id !== 'hero').map(b => ({ id: b.id, icon: b.icon, name: b.name, desc: b.desc }));
-  const cert = certificateFor(a);
-  out.certificate = cert ? cert.kind : null;
-  out.certStatus = certStatusFor(a);
-  out.certMessage = CERT_MSG[out.certStatus] || '';
+  const pc = db.certs.participation[req.occupant.id];
+  out.certNote = pc ? 'Your Certificate of Participation is ready on your Profile page.' : `Your Certificate of Participation will be on your Profile page once the ${req.occupant.hall} Hall admin approves it.`;
   res.json(out);
 });
 app.get('/api/occupant/leaderboard/:quizId', auth('occupant'), (req, res) => {
@@ -857,7 +869,7 @@ app.post('/api/admin/quizzes/:id/duplicate', auth('admin'), (req, res) => {
   const now = new Date().toISOString();
   Object.assign(copy, { id: uid('quiz_'), title: q.title + ' (copy)', published: false, createdBy: req.admin.username, createdAt: now, updatedAt: now });
   if (req.admin.hall !== 'all') copy.audience = req.admin.hall;
-  delete copy.certApprovals; delete copy.certWithheld;
+  delete copy.certApprovals; delete copy.certWithheld; // (old v1.5.1 fields)
   copy.questions.forEach(x => { x.id = uid('q_'); });
   db.quizzes.push(copy);
   saveDb();
@@ -1147,44 +1159,17 @@ function computeBadges(o, exclude, ctx = { lb: {} }) {
   const progress = { regular: `${Math.min(list.length, 5)}/5`, veteran: `${Math.min(list.length, 10)}/10`, fair: `${Math.min(clean, 5)}/5`, fire: `${Math.min(streak, 3)}/3` };
   return BADGES.map(b => ({ ...b, earned: !!earned[b.id], earnedAt: earned[b.id] || null, progress: earned[b.id] ? null : (progress[b.id] || null) }));
 }
-function certCode(a) { return 'AMZ-' + crypto.createHash('sha256').update(a.id + '|' + db.secret).digest('hex').slice(0, 8).toUpperCase(); }
-function certificateFor(a, ctx = { lb: {} }) {
-  const q = db.quizzes.find(x => x.id === a.quizId);
-  const o = db.occupants.find(x => x.id === a.occupantId);
-  if (!q || !o || !a.submittedAt) return null;
-  const final = quizStatus(q) === 'closed';
-  let rank = null, participants = 0;
-  if (q.showLeaderboard) {
-    const lb = lbCached(q, ctx);
-    participants = lb.rows.length;
-    rank = (lb.rows.find(r => r.attemptId === a.id) || {}).rank || null;
-  }
-  const pct = pctOf(a);
-  // Certificate of Recognition for positions 1–5 (issued once the quiz has closed); Participation for everyone else
-  let kind = 'participation';
-  if (final && q.showLeaderboard && rank && rank <= TOP_AWARDS) kind = ['first', 'second', 'third', 'fourth', 'fifth'][rank - 1];
-  return {
-    code: certCode(a), kind, final,
-    name: o.fullName, matricNo: o.matricNo, hall: o.hall,
-    quizTitle: q.title, audience: q.audience,
-    score: a.score, total: a.total, pct, correct: a.correct, questionCount: a.questionCount,
-    rank: final ? rank : null, participants,
-    date: final && q.endAt ? q.endAt : a.submittedAt,
-  };
-}
-
 app.get('/api/occupant/profile', auth('occupant'), (req, res) => {
   const o = req.occupant, ctx = { lb: {} };
   const list = myAttempts(o);
   const history = list.slice().reverse().map(({ a, q }) => {
-    const c = certificateFor(a, ctx) || {};
     let rank = null, participants = 0;
     if (q.showLeaderboard) { const lb = lbCached(q, ctx); participants = lb.rows.length; rank = (lb.rows.find(r => r.attemptId === a.id) || {}).rank || null; }
     return {
       attemptId: a.id, quizId: q.id, title: q.title, audience: q.audience,
       score: a.score, total: a.total, pct: pctOf(a), correct: a.correct, questionCount: a.questionCount,
       timeTakenSec: a.timeTakenSec, submittedAt: a.submittedAt, submitReason: a.submitReason,
-      rank, participants, final: quizStatus(q) === 'closed', certificate: c.kind || 'participation', certStatus: certStatusFor(a, ctx),
+      rank, participants, final: quizStatus(q) === 'closed',
     };
   });
   const points = list.reduce((s, x) => s + (x.a.score || 0), 0);
@@ -1230,29 +1215,6 @@ app.post('/api/occupant/password', auth('occupant'), (req, res) => {
   saveDb();
   res.json({ ok: true });
 });
-app.get('/api/occupant/attempts/:id/certificate', auth('occupant'), (req, res) => {
-  const a = ownAttempt(req, res); if (!a) return;
-  const status = certStatusFor(a);
-  if (status !== 'approved') return res.status(409).json({ error: CERT_MSG[status], status });
-  res.json({ certificate: certificateFor(a) });
-});
-app.get('/api/admin/attempts/:id/certificate', auth('admin'), (req, res) => {
-  const a = db.attempts.find(x => x.id === req.params.id);
-  const q = a && db.quizzes.find(x => x.id === a.quizId);
-  if (!a || !q || !adminCanSeeQuiz(req.admin, q)) return res.status(404).json({ error: 'Attempt not found.' });
-  const c = certificateFor(a);
-  if (!c) return res.status(409).json({ error: 'This attempt has not been submitted.' });
-  res.json({ certificate: { ...c, status: certStatusFor(a) } });
-});
-app.get('/api/public/verify/:code', (req, res) => {
-  const code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  const a = db.attempts.find(x => x.submittedAt && certCode(x) === code);
-  const c = a && certStatusFor(a) === 'approved' && certificateFor(a);
-  if (!c) return res.status(404).json({ error: 'No certificate found with this code.' });
-  const { matricNo, ...pub } = c;
-  res.json({ valid: true, certificate: pub });
-});
-
 /* ============================ v1.5: question bank ============================ */
 function normTags(tags) {
   const arr = (Array.isArray(tags) ? tags : String(tags || '').split(/[,;|]/)).map(t => clean(t, 30).replace(/\s+/g, ' ')).filter(Boolean);
@@ -1375,115 +1337,326 @@ app.post('/api/admin/bank/bulk', auth('admin'), (req, res) => {
 });
 
 
-/* ================= v1.5.1: certificate approval by BOTH hall admins ================= */
-// Certificates (Recognition for 1st–5th, Participation for everyone else) only become available
-// after the quiz has closed AND the Angola admin AND the Mozambique admin have approved the list.
-// Approvals are tied to a fingerprint of the list: if scores/ranks change afterwards, or a certificate
-// is withheld, the approval no longer matches and both admins must approve again.
+/* ===================== v2.0: COMPETITION CERTIFICATES =====================
+   1. WINNERS (Certificate of Recognition, 1st–5th): one OVERALL ranking for the whole competition,
+      using everyone's combined scores from every closed quiz that "counts towards the Overall Top 5".
+      Released only when BOTH the Angola admin and the Mozambique admin approve the Top 5 list.
+      Approvals are tied to a fingerprint of the list: if another counted quiz closes or scores change,
+      the approvals no longer match and both admins must approve again.
+   2. PARTICIPATION (one per occupant): every occupant who has submitted at least one quiz gets a
+      Certificate of Participation from THEIR OWN hall. Only their own hall admin approves it.
+   Super admin (Twingod) can see everything, withhold awards and remove approvals, but cannot approve. */
 const TOP_AWARDS = 5;
-function certRows(q, ctx = { lb: {} }) {
-  if (quizStatus(q) !== 'closed') return null;
-  const withheld = new Set(q.certWithheld || []);
-  const lbRows = q.showLeaderboard ? lbCached(q, ctx).rows : [];
-  const rankOf = Object.fromEntries(lbRows.map(r => [r.attemptId, r.rank]));
-  return db.attempts.filter(a => a.quizId === q.id && a.submittedAt).map(a => {
-    const o = db.occupants.find(x => x.id === a.occupantId);
-    const rank = rankOf[a.id] || null;
-    return {
-      attemptId: a.id, occupantId: a.occupantId, name: o ? o.fullName : 'Removed occupant', matricNo: o ? o.matricNo : '', hall: o ? o.hall : '-',
-      score: a.score, total: a.total, pct: pctOf(a), rank,
-      kind: rank && rank <= TOP_AWARDS ? ['first', 'second', 'third', 'fourth', 'fifth'][rank - 1] : 'participation',
-      withheld: withheld.has(a.id),
-    };
-  }).sort((x, y) => (x.rank ?? 1e9) - (y.rank ?? 1e9) || x.name.localeCompare(y.name));
+const AWARD_KINDS = ['first', 'second', 'third', 'fourth', 'fifth'];
+const countsOverall = q => (q.countsOverall !== undefined ? !!q.countsOverall : q.audience === 'both');
+const occMap = () => new Map(db.occupants.map(o => [o.id, o]));
+function certCode(type, occupantId) {
+  return 'AMZ-' + crypto.createHash('sha256').update(type + '|' + occupantId + '|' + db.secret).digest('hex').slice(0, 8).toUpperCase();
 }
-function certFingerprint(rows) {
-  return crypto.createHash('sha256').update(JSON.stringify(rows.map(r => [r.attemptId, r.rank, r.score, r.total, r.kind, r.withheld]))).digest('hex').slice(0, 16);
+function overallRanking() {
+  const counted = db.quizzes.filter(q => q.published && countsOverall(q));
+  const closed = counted.filter(q => quizStatus(q) === 'closed');
+  const ids = new Set(closed.map(q => q.id));
+  const occ = occMap(), totals = {};
+  for (const a of db.attempts) {
+    if (!a.submittedAt || !ids.has(a.quizId)) continue;
+    const o = occ.get(a.occupantId); if (!o) continue;
+    const t = totals[o.id] || (totals[o.id] = { occupantId: o.id, name: o.fullName, matricNo: o.matricNo, hall: o.hall, score: 0, total: 0, quizzes: 0, timeTakenSec: 0 });
+    t.score += a.score || 0; t.total += a.total || 0; t.quizzes++; t.timeTakenSec += a.timeTakenSec || 0;
+  }
+  const rows = rankRows(Object.values(totals));
+  rows.forEach(r => { r.pct = r.total ? Math.round((r.score / r.total) * 1000) / 10 : 0; });
+  return {
+    rows,
+    quizzes: closed.sort((x, y) => new Date(x.endAt || 0) - new Date(y.endAt || 0)).map(q => ({ id: q.id, title: q.title, audience: q.audience, endAt: q.endAt })),
+    notClosed: counted.filter(q => quizStatus(q) !== 'closed').map(q => ({ id: q.id, title: q.title, audience: q.audience, status: quizStatus(q), endAt: q.endAt })),
+  };
 }
-function certState(q, ctx) {
-  const rows = certRows(q, ctx);
-  if (!rows) return { closed: false, rows: [], hash: null, approvals: {}, valid: {}, approved: false };
-  const hash = certFingerprint(rows);
-  const approvals = q.certApprovals || {};
-  const valid = Object.fromEntries(HALLS.map(h => [h, !!(approvals[h] && approvals[h].hash === hash)]));
-  return { closed: true, rows, hash, approvals, valid, approved: HALLS.every(h => valid[h]) };
+function awardState() {
+  const ov = overallRanking();
+  const withheld = new Set(db.certs.awardWithheld);
+  const top = ov.rows.filter(r => r.rank <= TOP_AWARDS).map(r => ({ ...r, kind: AWARD_KINDS[r.rank - 1], withheld: withheld.has(r.occupantId) }));
+  const hash = crypto.createHash('sha256').update(JSON.stringify([top.map(r => [r.occupantId, r.rank, r.score, r.total, r.quizzes, r.withheld]), ov.quizzes.map(q => q.id)])).digest('hex').slice(0, 16);
+  const ap = db.certs.awardApprovals || {};
+  const valid = Object.fromEntries(HALLS.map(h => [h, !!(top.length && ap[h] && ap[h].hash === hash)]));
+  const approvals = Object.fromEntries(HALLS.map(h => [h, ap[h] ? { by: ap[h].by, at: ap[h].at, valid: valid[h] } : null]));
+  const approved = top.length > 0 && HALLS.every(h => valid[h]);
+  const releasedAt = approved ? HALLS.map(h => ap[h].at).sort().pop() : null;
+  return { ...ov, top, hash, approvals, valid, approved, releasedAt, participants: ov.rows.length };
 }
-// What an occupant can see about the certificate for one attempt
-function certStatusFor(a, ctx) {
-  const q = db.quizzes.find(x => x.id === a.quizId);
-  if (!q || !a.submittedAt) return 'none';
-  const st = certState(q, ctx);
-  if (!st.closed) return 'waiting_close';
-  const row = st.rows.find(r => r.attemptId === a.id);
-  if (row && row.withheld) return 'withheld';
-  return st.approved ? 'approved' : 'pending';
+function attemptsByOccupant() {
+  const qs = new Map(db.quizzes.map(q => [q.id, q])), by = {};
+  for (const a of db.attempts) {
+    if (!a.submittedAt) continue;
+    const q = qs.get(a.quizId); if (!q) continue;
+    (by[a.occupantId] || (by[a.occupantId] = [])).push({ a, q });
+  }
+  Object.values(by).forEach(l => l.sort((x, y) => new Date(x.a.submittedAt) - new Date(y.a.submittedAt)));
+  return by;
 }
-const CERT_MSG = {
-  waiting_close: 'Certificates are issued after the quiz closes and both hall admins approve them.',
-  pending: 'Your certificate is waiting for approval by both the Angola and Mozambique hall admins.',
-  withheld: 'The organisers did not issue a certificate for this attempt.',
-  none: 'Submit the quiz first to get a certificate.',
-};
-app.get('/api/admin/certificates', auth('admin'), (req, res) => {
-  const A = req.admin, ctx = { lb: {} };
-  const list = db.quizzes.filter(q => quizStatus(q) === 'closed').map(q => {
-    const st = certState(q, ctx);
-    return {
-      id: q.id, title: q.title, audience: q.audience, endAt: q.endAt,
-      recipients: st.rows.filter(r => !r.withheld).length, awards: st.rows.filter(r => !r.withheld && r.kind !== 'participation').length, withheld: st.rows.filter(r => r.withheld).length,
-      approvals: Object.fromEntries(HALLS.map(h => [h, st.approvals[h] ? { by: st.approvals[h].by, at: st.approvals[h].at, valid: st.valid[h] } : null])),
-      approved: st.approved,
-      needsMe: HALLS.includes(A.hall) && st.rows.length > 0 && !st.valid[A.hall],
-    };
-  }).filter(x => x.recipients || x.withheld).sort((x, y) => new Date(y.endAt) - new Date(x.endAt));
-  res.json({ quizzes: list, pendingForMe: list.filter(x => x.needsMe).length, myHall: A.hall });
-});
-function findClosedQuiz(req, res) {
-  const q = db.quizzes.find(x => x.id === req.params.id);
-  if (!q) { res.status(404).json({ error: 'Quiz not found.' }); return null; }
-  if (quizStatus(q) !== 'closed') { res.status(409).json({ error: 'Certificates can only be approved after the quiz has closed.' }); return null; }
-  return q;
+function participationRow(o, list) {
+  const ap = db.certs.participation[o.id] || null;
+  const points = list.reduce((s, x) => s + (x.a.score || 0), 0), possible = list.reduce((s, x) => s + (x.a.total || 0), 0);
+  return {
+    occupantId: o.id, name: o.fullName, matricNo: o.matricNo, hall: o.hall, room: o.room, department: o.department || '',
+    quizzes: list.length, points, possible, pct: possible ? Math.round((points / possible) * 1000) / 10 : 0,
+    lastAt: list.length ? list[list.length - 1].a.submittedAt : null,
+    approval: ap ? { by: ap.by, at: ap.at } : null,
+  };
 }
-app.get('/api/admin/certificates/:id', auth('admin'), (req, res) => {
-  const q = findClosedQuiz(req, res); if (!q) return;
-  const st = certState(q);
+function participationRows(hall) {
+  const by = attemptsByOccupant();
+  return db.occupants.filter(o => (hall === 'all' || o.hall === hall) && (by[o.id] || []).length)
+    .map(o => participationRow(o, by[o.id]))
+    .sort((x, y) => (!!x.approval - !!y.approval) || x.name.localeCompare(y.name));
+}
+const fmtYear = d => new Date(d || Date.now()).getFullYear();
+// Data the browser needs to draw a certificate
+function participationCert(o, by = attemptsByOccupant()) {
+  const list = by[o.id] || [];
+  if (!list.length) return null;
+  const row = participationRow(o, list), ap = row.approval;
+  return {
+    type: 'participation', kind: 'participation', code: certCode('P', o.id), status: ap ? 'approved' : 'pending',
+    name: o.fullName, matricNo: o.matricNo, hall: o.hall, issuer: o.hall,
+    quizTitles: list.map(x => x.q.title), quizCount: list.length, points: row.points, possible: row.possible, pct: row.pct,
+    approvals: ap ? [{ hall: o.hall, by: ap.by, at: ap.at }] : [], needs: [o.hall],
+    date: ap ? ap.at : new Date().toISOString(), year: fmtYear(list[0].a.submittedAt),
+    template: tplMeta(templateFor('participation', o.hall)),
+  };
+}
+function awardCert(o, st = awardState()) {
+  const r = st.top.find(x => x.occupantId === o.id);
+  if (!r) return null;
+  return {
+    type: 'award', kind: r.kind, code: certCode('A', o.id), status: st.approved && !r.withheld ? 'approved' : r.withheld ? 'withheld' : 'pending',
+    name: o.fullName, matricNo: o.matricNo, hall: o.hall, rank: r.rank, participants: st.participants,
+    score: r.score, total: r.total, pct: r.pct, quizCount: r.quizzes, competitionQuizzes: st.quizzes.length,
+    approvals: HALLS.filter(h => st.valid[h]).map(h => ({ hall: h, by: st.approvals[h].by, at: st.approvals[h].at })), needs: HALLS.slice(),
+    date: st.releasedAt || new Date().toISOString(), year: fmtYear(st.quizzes.length ? st.quizzes[st.quizzes.length - 1].endAt : null),
+    template: tplMeta(templateFor('award')),
+  };
+}
+const PLACE = ['1st', '2nd', '3rd', '4th', '5th'];
+// What an occupant sees about their own certificates
+function myCertificates(o) {
+  const by = attemptsByOccupant(), st = awardState();
+  const p = participationCert(o, by);
+  const participation = !p
+    ? { status: 'none', message: 'Take at least one quiz to earn your Certificate of Participation from ' + o.hall + ' Hall.' }
+    : p.status === 'approved'
+      ? { status: 'approved', message: `Approved by the ${o.hall} Hall admin.`, certificate: p }
+      : { status: 'pending', message: `Waiting for the ${o.hall} Hall admin to approve it.` };
+  const mine = st.rows.find(r => r.occupantId === o.id);
+  const a = awardCert(o, st);
+  let award;
+  if (!a) award = { status: 'none', message: mine ? `You are #${mine.rank} of ${st.participants} in the overall ranking. The overall Top ${TOP_AWARDS} get a winner's Certificate of Recognition.` : `The overall Top ${TOP_AWARDS} of the whole competition get a winner's Certificate of Recognition.` };
+  else if (a.status === 'approved') award = { status: 'approved', message: `${PLACE[a.rank - 1]} place overall. Approved by both hall admins.`, certificate: a };
+  else if (a.status === 'withheld') award = { status: 'withheld', message: 'The organisers did not issue a winner\u2019s certificate for this position.' };
+  else award = { status: 'pending', message: `You are ${PLACE[a.rank - 1]} overall! Your winner's certificate is waiting for approval by both the Angola and Mozambique hall admins.${st.notClosed.length ? ' The ranking can still change while counted quizzes are open.' : ''}` };
+  return { participation, award, overall: mine ? { rank: mine.rank, of: st.participants, score: mine.score, total: mine.total, quizzes: mine.quizzes } : null, topAwards: TOP_AWARDS, stillOpen: st.notClosed.length };
+}
+app.get('/api/occupant/certificates', auth('occupant'), (req, res) => res.json(myCertificates(req.occupant)));
+
+/* ----- admin ----- */
+function certSummary(A) {
+  const st = awardState();
+  const rows = participationRows(HALLS.includes(A.hall) ? A.hall : 'all');
+  const pending = rows.filter(r => !r.approval).length;
+  const awardsNeedMe = HALLS.includes(A.hall) && st.top.length > 0 && !st.valid[A.hall];
+  return {
+    myHall: A.hall, topAwards: TOP_AWARDS,
+    awards: { count: st.top.filter(r => !r.withheld).length, approved: st.approved, needsMe: awardsNeedMe, approvals: st.approvals, closedQuizzes: st.quizzes.length, notClosed: st.notClosed.length },
+    participation: { eligible: rows.length, approved: rows.length - pending, pending },
+    pendingForMe: HALLS.includes(A.hall) ? pending + (awardsNeedMe ? 1 : 0) : 0,
+  };
+}
+app.get('/api/admin/certificates', auth('admin'), (req, res) => res.json(certSummary(req.admin)));
+app.get('/api/admin/certificates/awards', auth('admin'), (req, res) => {
+  const st = awardState();
   res.json({
-    quiz: { id: q.id, title: q.title, audience: q.audience, endAt: q.endAt, showLeaderboard: q.showLeaderboard },
-    rows: st.rows, hash: st.hash, approved: st.approved, topAwards: TOP_AWARDS,
-    approvals: Object.fromEntries(HALLS.map(h => [h, st.approvals[h] ? { by: st.approvals[h].by, at: st.approvals[h].at, valid: st.valid[h] } : null])),
-    myHall: req.admin.hall,
+    myHall: req.admin.hall, topAwards: TOP_AWARDS, hash: st.hash, approved: st.approved, releasedAt: st.releasedAt, approvals: st.approvals,
+    top: st.top, next: st.rows.filter(r => r.rank > TOP_AWARDS).slice(0, 5), participants: st.participants,
+    quizzes: st.quizzes, notClosed: st.notClosed,
   });
 });
-app.post('/api/admin/certificates/:id/approve', auth('admin'), (req, res) => {
+app.post('/api/admin/certificates/awards/approve', auth('admin'), (req, res) => {
   const A = req.admin;
-  if (!HALLS.includes(A.hall)) return res.status(403).json({ error: 'Only the Angola and Mozambique hall admins can approve certificates.' });
-  const q = findClosedQuiz(req, res); if (!q) return;
-  const st = certState(q);
-  if (!st.rows.length) return res.status(400).json({ error: 'There are no certificates to approve.' });
-  if (req.body?.hash !== st.hash) return res.status(409).json({ error: 'The results changed while you were looking. Please review the list again.', code: 'STALE' });
-  q.certApprovals = { ...(q.certApprovals || {}), [A.hall]: { by: A.username, at: new Date().toISOString(), hash: st.hash } };
+  if (!HALLS.includes(A.hall)) return res.status(403).json({ error: 'Only the Angola and Mozambique hall admins can approve the winners.' });
+  const st = awardState();
+  if (!st.top.length) return res.status(400).json({ error: 'There is no overall ranking yet. Winners appear after at least one counted quiz has closed.' });
+  if (req.body?.hash !== st.hash) return res.status(409).json({ error: 'The overall ranking changed while you were looking. Please check the list again.', code: 'STALE' });
+  db.certs.awardApprovals[A.hall] = { by: A.username, at: new Date().toISOString(), hash: st.hash };
   saveDb();
-  console.log(`[certificates] ${A.username} approved certificates for "${q.title}" (${A.hall})`);
-  res.json({ ok: true, approved: HALLS.every(h => q.certApprovals[h] && q.certApprovals[h].hash === st.hash) });
+  console.log(`[certificates] ${A.username} approved the overall Top ${TOP_AWARDS} (${A.hall})`);
+  res.json({ ok: true, approved: awardState().approved });
 });
-app.post('/api/admin/certificates/:id/unapprove', auth('admin'), (req, res) => {
-  const A = req.admin;
-  const q = findClosedQuiz(req, res); if (!q) return;
-  const hall = HALLS.includes(A.hall) ? A.hall : req.body?.hall;
+app.post('/api/admin/certificates/awards/unapprove', auth('admin'), (req, res) => {
+  const hall = HALLS.includes(req.admin.hall) ? req.admin.hall : req.body?.hall;
   if (!HALLS.includes(hall)) return res.status(400).json({ error: 'Choose which hall approval to remove.' });
-  if (q.certApprovals) delete q.certApprovals[hall];
+  delete db.certs.awardApprovals[hall];
   saveDb();
   res.json({ ok: true });
 });
-app.post('/api/admin/certificates/:id/withhold', auth('admin'), (req, res) => {
-  const q = findClosedQuiz(req, res); if (!q) return;
-  const id = req.body?.attemptId;
-  if (!db.attempts.some(a => a.id === id && a.quizId === q.id)) return res.status(404).json({ error: 'Attempt not found.' });
-  const set = new Set(q.certWithheld || []);
+app.post('/api/admin/certificates/awards/withhold', auth('admin'), (req, res) => {
+  const id = req.body?.occupantId;
+  if (!db.occupants.some(o => o.id === id)) return res.status(404).json({ error: 'Occupant not found.' });
+  const set = new Set(db.certs.awardWithheld);
   if (req.body.withheld) set.add(id); else set.delete(id);
-  q.certWithheld = [...set];
+  db.certs.awardWithheld = [...set];
   saveDb();
   res.json({ ok: true });
+});
+app.get('/api/admin/certificates/participation', auth('admin'), (req, res) => {
+  const A = req.admin;
+  const hall = HALLS.includes(A.hall) ? A.hall : (HALLS.includes(req.query.hall) ? req.query.hall : 'all');
+  res.json({ myHall: A.hall, hall, rows: participationRows(hall) });
+});
+function editParticipation(req, res, approve) {
+  const A = req.admin;
+  if (approve && !HALLS.includes(A.hall)) return res.status(403).json({ error: 'Only the hall admins can approve Certificates of Participation. Each hall approves its own occupants.' });
+  const ids = Array.isArray(req.body?.occupantIds) ? req.body.occupantIds.slice(0, 5000) : [];
+  const by = attemptsByOccupant(), now = new Date().toISOString();
+  let changed = 0, skipped = 0;
+  for (const id of ids) {
+    const o = db.occupants.find(x => x.id === id);
+    if (!o || !adminCanSeeOccupant(A, o)) { skipped++; continue; }
+    if (approve) {
+      if (o.hall !== A.hall || !(by[o.id] || []).length) { skipped++; continue; }
+      if (!db.certs.participation[o.id]) { db.certs.participation[o.id] = { by: A.username, at: now }; changed++; }
+    } else if (db.certs.participation[o.id]) { delete db.certs.participation[o.id]; changed++; }
+  }
+  if (changed) saveDb();
+  if (changed) console.log(`[certificates] ${A.username} ${approve ? 'approved' : 'removed approval of'} ${changed} participation certificate(s)`);
+  res.json({ ok: true, changed, skipped });
+}
+app.post('/api/admin/certificates/participation/approve', auth('admin'), (req, res) => editParticipation(req, res, true));
+app.post('/api/admin/certificates/participation/unapprove', auth('admin'), (req, res) => editParticipation(req, res, false));
+// Certificate data for previewing / printing. Only approved certificates unless preview is true.
+app.post('/api/admin/certificates/render', auth('admin'), (req, res) => {
+  const A = req.admin, type = req.body?.type, preview = !!req.body?.preview;
+  const ids = Array.isArray(req.body?.occupantIds) ? req.body.occupantIds.slice(0, 2000) : [];
+  const occ = occMap(), out = [];
+  if (type === 'award') {
+    const st = awardState();
+    for (const r of st.top) {
+      if (ids.length && !ids.includes(r.occupantId)) continue;
+      const c = awardCert(occ.get(r.occupantId), st);
+      if (c && (preview || c.status === 'approved')) out.push(c);
+    }
+  } else if (type === 'participation') {
+    const by = attemptsByOccupant();
+    for (const id of ids) {
+      const o = occ.get(id);
+      if (!o || !adminCanSeeOccupant(A, o)) continue;
+      const c = participationCert(o, by);
+      if (c && (preview || c.status === 'approved')) out.push(c);
+    }
+  } else return res.status(400).json({ error: 'Unknown certificate type.' });
+  res.json({ certificates: out });
+});
+app.get('/api/public/verify/:code', (req, res) => {
+  const code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  let c = null;
+  for (const o of db.occupants) {
+    if (certCode('P', o.id) === code) { c = participationCert(o); break; }
+    if (certCode('A', o.id) === code) { c = awardCert(o); break; }
+  }
+  if (!c || c.status !== 'approved') return res.status(404).json({ error: 'No approved certificate was found with this code.' });
+  const { matricNo, template, ...pub } = c;
+  res.json({ valid: true, certificate: pub });
+});
+// Official champions for the public home page (only after BOTH halls approved the Top 5)
+function officialChampions() {
+  const st = awardState();
+  if (!st.approved) return null;
+  return { releasedAt: st.releasedAt, year: fmtYear(st.quizzes.length ? st.quizzes[st.quizzes.length - 1].endAt : null), rows: st.top.filter(r => !r.withheld).map(r => ({ rank: r.rank, name: r.name, hall: r.hall, score: r.score, total: r.total, quizzes: r.quizzes })) };
+}
+
+/* ===================== v2.0: UPLOADED CERTIFICATE DESIGNS =====================
+   Admins upload their own certificate design (a PNG/JPG made in Canva, Photoshop, Word…) with empty
+   spaces, then place the details (name, position, date, QR code, approval stamps…) on it.
+   The app fills the details in for every occupant. Designs (slots):
+     award                     - winners' certificate (overall 1st–5th)
+     participation             - participation certificate for both halls
+     participation_Angola      - Angola Hall's own participation design (overrides the one above)
+     participation_Mozambique  - Mozambique Hall's own participation design (overrides the one above)
+   With no design (or a design switched off) the built-in certificate is used. */
+const TEMPLATE_SLOTS = {
+  award: "Winners' certificate (overall 1st–5th)",
+  participation: 'Participation: both halls',
+  participation_Angola: 'Participation: Angola Hall only',
+  participation_Mozambique: 'Participation: Mozambique Hall only',
+};
+const FIELD_KEYS = ['name', 'hall', 'hallShort', 'matric', 'place', 'placeText', 'score', 'points', 'position', 'quizCount', 'quizList', 'date', 'year', 'code', 'qr', 'stampAngola', 'stampMozambique', 'stampIssuer', 'approverAngola', 'approverMozambique', 'approverIssuer', 'custom'];
+const FONTS = ['serif', 'sans', 'script', 'mono'];
+const ALIGNS = ['left', 'center', 'right'];
+const canEditTemplate = (A, slot) => A.hall === 'all' || !slot.startsWith('participation_') || slot === 'participation_' + A.hall;
+function templateFor(type, hall) {
+  const t = slot => db.certTemplates.find(x => x.id === slot && x.active !== false && x.image);
+  return type === 'award' ? t('award') : (t('participation_' + hall) || t('participation'));
+}
+const tplMeta = t => (t ? { slot: t.id, version: t.version, width: t.width, height: t.height, fields: t.fields } : null);
+const num01 = (v, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : d; };
+function cleanFields(list) {
+  const box = f => { // keep every box fully inside the design
+    const w = Math.max(0.01, num01(f.w, 0.3)), h = Math.max(0.005, num01(f.h, 0.05));
+    return { x: Math.min(num01(f.x, 0.1), 1 - w), y: Math.min(num01(f.y, 0.1), 1 - h), w, h };
+  };
+  return (Array.isArray(list) ? list : []).slice(0, 40).filter(f => f && FIELD_KEYS.includes(f.key)).map(f => ({
+    id: clean(f.id, 20) || uid('f').slice(0, 10), key: f.key, ...box(f),
+    color: /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : '#111111',
+    align: ALIGNS.includes(f.align) ? f.align : 'center', font: FONTS.includes(f.font) ? f.font : 'serif',
+    bold: !!f.bold, italic: !!f.italic, upper: !!f.upper,
+    ...(f.key === 'custom' ? { text: clean(f.text, 200) } : {}),
+  }));
+}
+app.get('/api/admin/cert-templates', auth('admin'), (req, res) => {
+  const A = req.admin;
+  res.json({
+    myHall: A.hall,
+    slots: Object.entries(TEMPLATE_SLOTS).map(([slot, label]) => {
+      const t = db.certTemplates.find(x => x.id === slot);
+      return { slot, label, canEdit: canEditTemplate(A, slot), template: t ? { ...tplMeta(t), active: t.active !== false, updatedAt: t.updatedAt, by: t.by, sizeKb: Math.round(t.image.length * 0.75 / 1024) } : null };
+    }),
+  });
+});
+app.put('/api/admin/cert-templates/:slot', express.json({ limit: '12mb' }), (req, res, next) => auth('admin')(req, res, next), (req, res) => {
+  const A = req.admin, slot = req.params.slot, b = req.body || {};
+  if (!TEMPLATE_SLOTS[slot]) return res.status(404).json({ error: 'Unknown certificate design.' });
+  if (!canEditTemplate(A, slot)) return res.status(403).json({ error: "You can only change your own hall's participation design." });
+  let t = db.certTemplates.find(x => x.id === slot);
+  if (b.image !== undefined) {
+    if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(String(b.image))) return res.status(400).json({ error: 'The design must be a PNG or JPG image.' });
+    if (b.image.length > 11 * 1024 * 1024) return res.status(413).json({ error: 'The design image is too big. Please use an image under 8 MB.' });
+    const width = parseInt(b.width, 10), height = parseInt(b.height, 10);
+    if (!(width >= 400 && height >= 300 && width <= 5000 && height <= 5000)) return res.status(400).json({ error: 'The design image should be at least 400 × 300 pixels.' });
+    if (!t) { t = { id: slot, fields: [] }; db.certTemplates.push(t); }
+    Object.assign(t, { image: b.image, width, height });
+  }
+  if (!t || !t.image) return res.status(400).json({ error: 'Upload a design image first.' });
+  if (b.fields !== undefined) t.fields = cleanFields(b.fields);
+  if (b.active !== undefined) t.active = !!b.active;
+  Object.assign(t, { version: Date.now().toString(36), updatedAt: new Date().toISOString(), by: A.username });
+  saveDb();
+  console.log(`[certificates] ${A.username} saved the "${slot}" certificate design`);
+  res.json({ ok: true, template: { ...tplMeta(t), active: t.active !== false } });
+});
+app.delete('/api/admin/cert-templates/:slot', auth('admin'), (req, res) => {
+  const slot = req.params.slot;
+  if (!TEMPLATE_SLOTS[slot]) return res.status(404).json({ error: 'Unknown certificate design.' });
+  if (!canEditTemplate(req.admin, slot)) return res.status(403).json({ error: "You can only change your own hall's participation design." });
+  db.certTemplates = db.certTemplates.filter(x => x.id !== slot);
+  saveDb();
+  res.json({ ok: true });
+});
+// The design image itself (public, so occupants' browsers can draw their certificates)
+app.get('/api/public/cert-template/:slot', (req, res) => {
+  const t = db.certTemplates.find(x => x.id === req.params.slot && x.image);
+  if (!t) return res.status(404).json({ error: 'Not found' });
+  const m = /^data:(image\/[a-z]+);base64,(.*)$/.exec(t.image);
+  res.set('Cache-Control', req.query.v === t.version ? 'public, max-age=31536000, immutable' : 'no-cache');
+  res.type(m[1]).send(Buffer.from(m[2], 'base64'));
 });
 
 /* ============================ v1.5.1: "What's new" tour ============================ */
@@ -1516,7 +1689,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(err.status || 500).json({ error: err.type === 'entity.parse.failed' ? 'Invalid request.' : 'Something went wrong on the server.' });
+  res.status(err.status || 500).json({ error: err.type === 'entity.parse.failed' ? 'Invalid request.' : err.type === 'entity.too.large' ? 'That is too big to upload. Please use a smaller file.' : 'Something went wrong on the server.' });
 });
 
 async function start() {

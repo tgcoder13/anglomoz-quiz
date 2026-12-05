@@ -36,6 +36,7 @@ const LANDING = `
     <div class="score-board" id="scoreboard">
       <div class="loading"><span class="spinner"></span></div>
     </div>
+    <div id="champBox"></div>
     <div id="quizzesBox" style="margin-top:22px"></div>
   </div>
 </section>
@@ -57,7 +58,7 @@ const LANDING = `
         <a class="btn primary" href="#/occupant">Enter Occupant Portal →</a>
       </div>
       <div class="card portal-card adm">
-        <div class="ico" style="background:rgba(59,143,219,.15)">🛡️</div>
+        <div class="ico" style="background:#3b8fdb">🛡️</div>
         <h3>Admin Portal</h3>
         <ul>
           <li>Upload quizzes: build them, upload a CSV, or paste questions</li>
@@ -96,19 +97,32 @@ async function route() {
   nav.innerHTML = `<a class="btn ghost sm" href="#/occupant">Occupant Portal</a><a class="btn sm" href="#/admin">Admin</a>`;
   const app = $('#app');
   app.innerHTML = LANDING;
-  $('#verifyLink').onclick = () => {
-    const m = modal(`<h3>🎓 Verify a certificate</h3><p class="muted small">Enter the Certificate ID printed at the bottom of an AngloMoz certificate.</p>
+  const openVerify = auto => {
+    const m = modal(`<h3>🎓 Verify a certificate</h3><p class="muted small">Enter the Certificate ID printed at the bottom of an AngloMoz certificate, or scan its QR code.</p>
       <div class="row" style="flex-wrap:nowrap"><input id="vCode" placeholder="AMZ-XXXXXXXX" style="flex:1;text-transform:uppercase"><button class="btn primary" id="vGo">Check</button></div><div id="vOut" style="margin-top:14px"></div>`);
-    setTimeout(() => $('#vCode').focus(), 30);
+    setTimeout(() => $('#vCode') && $('#vCode').focus(), 30);
     const go = async () => {
       const code = $('#vCode').value.trim(); if (!code) return;
+      $('#vOut').innerHTML = '<div class="loading" style="padding:10px"><span class="spinner"></span></div>';
       try {
         const { certificate: c } = await api('GET', '/api/public/verify/' + encodeURIComponent(code));
-        $('#vOut').innerHTML = `<div class="card tight" style="border-color:rgba(63,224,181,.5)"><b style="color:#3fe0b5">✅ Genuine certificate</b><div style="margin-top:8px"><b>${esc(c.name)}</b> · ${hallTag(c.hall)}</div><div class="muted small" style="margin-top:4px">${esc(Certificates.KIND[c.kind]?.title || '')} — “${esc(c.quizTitle)}”<br>Score ${c.score}/${c.total} (${c.pct}%)${c.rank ? ` · Position ${c.rank} of ${c.participants}` : ''} · ${fmtDate(c.date)}</div></div>`;
+        const K = Certificates.KIND[c.kind] || Certificates.KIND.participation;
+        const award = c.type === 'award';
+        $('#vOut').innerHTML = `<div class="card tight" style="border-color:#3fe0b5"><b style="color:#3fe0b5">✅ Genuine certificate</b>
+          <div style="margin-top:8px;font-size:1.1rem"><b>${esc(c.name)}</b> · ${hallTag(c.hall)}</div>
+          <div style="margin-top:6px"><b>${award ? `🏆 ${esc(K.title)}: Overall ${esc(K.place)} place` : `📜 ${esc(K.title)}`}</b></div>
+          <div class="muted small" style="margin-top:4px">AngloMoz Quiz Competition ${esc(c.year)} · ${award ? `Total ${c.score}/${c.total} (${c.pct}%) · ${c.quizCount} quiz${c.quizCount === 1 ? '' : 'zes'} · Position ${c.rank} of ${c.participants}` : `Issued by ${esc(c.issuer)} Hall · ${c.quizCount} quiz${c.quizCount === 1 ? '' : 'zes'} taken`}</div>
+          <div class="small" style="margin-top:8px">${(c.approvals || []).map(a => `<span class="chip ok" style="margin:2px 4px 2px 0">✓ ${esc(a.hall)} admin · ${esc(fmtDate(a.at).split(',')[0])}</span>`).join('')}</div>
+          <div class="dim small mono" style="margin-top:6px">${esc(c.code)}</div></div>`;
       } catch (e) { $('#vOut').innerHTML = `<div class="error-box">❌ ${esc(e.message)}</div>`; }
     };
     $('#vGo').onclick = go; $('#vCode').onkeydown = e => { if (e.key === 'Enter') go(); };
+    if (auto) { $('#vCode').value = auto; go(); }
   };
+  $('#verifyLink').onclick = () => openVerify();
+  // Opened from a certificate's QR code: /?verify=AMZ-XXXXXXXX
+  const qv = new URLSearchParams(location.search).get('verify');
+  if (qv && !window.__verifiedOnce) { window.__verifiedOnce = true; setTimeout(() => openVerify(qv), 50); }
   try {
     const d = await api('GET', '/api/public/overview');
     if (!document.getElementById('scoreboard')) return; // navigated away
@@ -125,6 +139,15 @@ async function route() {
         <div><div class="muted small">${lead === 'Mozambique' ? '👑' : ''} MOZAMBIQUE HALL</div><div class="pts">${M.points}</div><div class="dim small">${M.participants} entries · ${M.occupants} registered</div></div>
       </div>`;
     document.getElementById('regCount').textContent = `${A.occupants + M.occupants} occupants registered`;
+    if (d.champions && d.champions.rows.length) {
+      const ch = d.champions;
+      const pod = slot => { const x = ch.rows[slot - 1]; return x ? `<div class="pod p${slot}"><div class="pod-medal">${['🥇', '🥈', '🥉'][x.rank - 1] || '🎖'}</div><b>${esc(x.name)}</b><div>${hallTag(x.hall)}</div><div class="gold" style="font-weight:800">${x.score} pts</div><div class="pod-step">${x.rank}</div></div>` : `<div class="pod p${slot} empty"><div class="pod-step">–</div></div>`; };
+      document.getElementById('champBox').innerHTML = `<div class="card champs" style="margin-top:22px">
+        <div class="spread"><div><h3 style="margin:0">🏆 Official Overall Champions ${esc(ch.year)}</h3><p class="muted small" style="margin:4px 0 0">Approved by both the Angola and Mozambique hall admins.</p></div><span class="chip ok">✓ Official</span></div>
+        <div class="podium">${pod(2)}${pod(1)}${pod(3)}</div>
+        ${ch.rows.slice(3).map(x => `<div class="spread" style="padding:8px 0;border-top:1px solid var(--border)"><span>🎖 <b>${['1st', '2nd', '3rd', '4th', '5th'][x.rank - 1] || x.rank + 'th'}</b> · ${esc(x.name)} ${hallTag(x.hall)}</span><b class="gold">${x.score} pts</b></div>`).join('')}
+      </div>`;
+    }
     if (d.quizzes.length) {
       document.getElementById('quizzesBox').innerHTML = `
         <div class="card"><h3 style="margin-bottom:12px">Live &amp; upcoming quizzes</h3>

@@ -53,7 +53,9 @@ function modal(html, { wide = false, onClose } = {}) {
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
   bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">${html}</div>`;
-  const close = () => { bg.remove(); onClose && onClose(); };
+  const onKey = e => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal-bg')].pop() === bg) close(); };
+  const close = () => { document.removeEventListener('keydown', onKey); if (!bg.isConnected) return; bg.remove(); onClose && onClose(); };
+  document.addEventListener('keydown', onKey);
   bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
   bg.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', close));
   document.body.appendChild(bg);

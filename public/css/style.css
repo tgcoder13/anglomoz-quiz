@@ -340,10 +340,17 @@ body.exam-mode img{pointer-events:none}
 #certPrintArea{display:none}
 @media print{
   @page{size:A4 landscape;margin:0}
+  html,body.print-cert{background:#fff!important;margin:0!important;padding:0!important}
   body.print-cert>*{display:none!important}
-  body.print-cert #certPrintArea{display:flex!important;align-items:center;justify-content:center;width:100vw;height:100vh;background:#fff}
-  body.print-cert #certPrintArea img{width:100%;height:auto;max-height:100vh;object-fit:contain}
+  body.print-cert #certPrintArea{display:block!important;background:#fff}
+  body.print-cert #certPrintArea .pg{width:297mm;height:209mm;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff;page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid}
+  body.print-cert #certPrintArea .pg:last-child{page-break-after:auto;break-after:auto}
+  body.print-cert #certPrintArea img{width:297mm;height:209mm;object-fit:contain;display:block}
 }
+/* v2.0: progress bar, confetti, certificate cards */
+.pbar{height:12px;border-radius:99px;background:#26272d;overflow:hidden;border:1px solid var(--border2)}
+.pbar>div{height:100%;background:#FCD116;transition:width .2s}
+canvas.confetti{position:fixed;inset:0;z-index:9999;pointer-events:none}
 
 /* ---------- v1.5.1: What's new tour ---------- */
 .tour-bg .modal{max-width:560px;padding:0;overflow:hidden;background:linear-gradient(180deg,#1b1c21,#121317)}
@@ -427,3 +434,156 @@ tr.withheld td{opacity:.45}
 .t-cert-in{padding:10px 44px}
 .t-cert-logos{position:absolute;left:6px;right:6px;top:8px}
 .t-cert-t{margin-top:0;font-size:11px}
+
+/* =====================================================================
+   SOLID COLOURS (v1.5.2): everything below replaces the see-through
+   (transparent) colours above with solid, full, non-transparent ones.
+   Shadows stay soft on purpose. Delete this block to go back.
+   ===================================================================== */
+:root{--sgold:#FCD116;--sgold-d:#2a2410;--sgold-m:#3a3210;--sred:#D21034;--sred-d:#3a0a14;--sgreen:#0a9b77;--sgreen-d:#06302a;--sblue:#3b8fdb;--sblue-d:#10263a;--sgrey:#3f3f46}
+/* bars & popups */
+.topbar{background:#09090b;backdrop-filter:none}
+.quiz-top{background:#09090b;backdrop-filter:none}
+.modal-bg{background:#050506}
+/* buttons */
+.btn.ghost{background:var(--panel)}
+.btn.danger{background:#2a0d14}
+.btn:disabled{opacity:1;background:#26272d!important;color:#6b6b75!important;border-color:#2a2b32!important}
+.tabs button{background:var(--bg2)}
+input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px var(--sgold-m)}
+/* status badges */
+.badge.open{background:var(--sgreen);color:#fff;border-color:var(--sgreen)}
+.badge.upcoming{background:var(--sblue);color:#fff;border-color:var(--sblue)}
+.badge.closed{background:var(--sgrey);color:#e4e4e7;border-color:var(--sgrey)}
+.badge.draft{background:var(--sgold);color:#111;border-color:var(--sgold)}
+.badge.done{background:var(--sgold);color:#111;border-color:var(--sgold)}
+/* hall labels */
+.hall-tag.Angola{background:var(--sred);color:#fff}
+.hall-tag.Mozambique{background:#007a5e;color:#fff}
+.hall-tag.both{background:var(--sgold);color:#111}
+/* hall picker on sign-up */
+.hall-option.sel-Angola{background:var(--sred-d)}
+.hall-option.sel-Mozambique{background:var(--sgreen-d)}
+/* tables & leaderboards */
+tbody tr:hover{background:#1b1c21}
+tr.me td{background:var(--sgold-m)}
+.mb-row.me{border-color:var(--sgold);background:var(--sgold-m)}
+tr.withheld td{opacity:1;color:#6b6b75}
+tr.withheld td .hall-tag{background:var(--sgrey);color:#a1a1aa}
+/* home page */
+.hero::before{background:linear-gradient(100deg,#2a0810 0%,#09090b 38%,#09090b 62%,#05261e 100%)}
+.portal-card .ico{background:var(--sgold)}
+.welcome.Angola{background:linear-gradient(100deg,var(--sred-d),var(--panel) 60%)}
+.welcome.Mozambique{background:linear-gradient(100deg,var(--sgreen-d),var(--panel) 60%)}
+.my-stats>div{background:#0b0b0d}
+/* quiz taking & corrections */
+.timer.warn{border-color:var(--sgold)}
+.option.selected{background:var(--sgold-m)}
+.option.correct{background:#0a3a2c}
+.option.wrong{background:#3d0b16}
+.qnav button.answered{background:var(--sgold);color:#111;border-color:var(--sgold)}
+.explain{background:var(--sblue-d);border-color:var(--sblue)}
+/* admin */
+.drop:hover,.drop.over{background:var(--sgold-d)}
+.sug-banner{border-color:var(--sgold);background:var(--sgold-d)}
+.sug-q:has(input:checked){border-color:var(--sgold);background:var(--sgold-d)}
+.sug-q.used{opacity:1;background:#111216;color:#8b8b95}
+.origin-tag{background:var(--sblue);color:#fff}
+.eng-ctx{background:#0b0b0d}
+.eng-ctx mark{background:#ff6b81;color:#111}
+.tag-chip.on{background:var(--sgold);border-color:var(--sgold);color:#111}
+.tag-chip.on .dim{color:#3a3210}
+.tag-pill{background:var(--sblue);border-color:var(--sblue);color:#fff}
+.bank-q.sel{background:var(--sgold-d)}
+.chip{background:#26272d}
+.chip.ok{background:var(--sgreen);border-color:var(--sgreen);color:#fff}
+.chip.wait{background:var(--sgold);border-color:var(--sgold);color:#111}
+.appr.ok{border-color:#3fe0b5;background:linear-gradient(180deg,#0b3329,var(--panel))}
+.appr.stale{border-color:var(--sgold)}
+/* badges & profile */
+.badge-card.locked{opacity:1;background:#111216}
+.badge-card.locked .nm,.badge-card.locked .ds,.badge-card.locked .small{color:#5a5a63}
+.badge-card.earned{border-color:var(--sgold);background:linear-gradient(180deg,var(--sgold-m),var(--panel))}
+.new-badge{border-color:var(--sgold);background:var(--sgold-d)}
+/* what's new tutorial */
+.tour-art{background:linear-gradient(135deg,var(--sred-d) 0%,#0d0e11 50%,var(--sgreen-d) 100%)}
+.t-version{background:var(--sgold);color:#111}
+.t-badges span{background:var(--sgold-d);border-color:var(--sgold)}
+.t-badges span.off{opacity:1;background:#1b1c21;border-color:var(--border)}
+.t-hallbox.A{border-color:var(--sred)}.t-hallbox.M{border-color:#007a5e}
+.t-poolbox{background:var(--sgold-d);border-color:var(--sgold)}
+.t-tag{background:var(--sblue);border-color:var(--sblue);color:#fff}
+.t-tag.on{background:var(--sgold);border-color:var(--sgold);color:#111}
+
+/* ---------- v2.0: competition certificates (solid colours) ---------- */
+.cert-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 16px;border-bottom:1px solid var(--border);padding-bottom:10px}
+.cert-tabs a{display:inline-flex;align-items:center;gap:8px;padding:.6rem 1rem;border-radius:10px;border:1px solid var(--border2);background:var(--panel);color:var(--muted);font-weight:700;text-decoration:none}
+.cert-tabs a:hover{color:var(--text);border-color:#FCD116}
+.cert-tabs a.on{background:#FCD116;border-color:#FCD116;color:#111}
+.cert-tabs a.on .dim{color:#3a3210}
+.podium{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;align-items:end;max-width:640px;margin:18px auto 16px}
+.pod{text-align:center;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.pod b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pod-medal{font-size:2.2rem;line-height:1}
+.pod-step{width:100%;border-radius:10px 10px 0 0;margin-top:6px;display:flex;align-items:center;justify-content:center;font:900 1.8rem/1 Georgia,serif;color:#111}
+.pod.p1 .pod-step{height:110px;background:#FCD116}
+.pod.p2 .pod-step{height:80px;background:#c0c7cf}
+.pod.p3 .pod-step{height:60px;background:#cd8a4b}
+.pod.empty .pod-step{background:#26272d;color:#52525b}
+.pod.p1 .pod-medal{animation:pop .6s ease}
+.cert-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.cert-card{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:16px;border-radius:14px;border:1px solid var(--border2);background:var(--panel2)}
+.cert-card .cc-ico{font-size:2.2rem;width:56px;height:56px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:#26272d;flex-shrink:0}
+.cert-card.approved{border-color:#3fe0b5;background:#0b2a23}
+.cert-card.approved .cc-ico{background:#0a9b77}
+.cert-card.award.approved{border-color:#FCD116;background:#2a2410}
+.cert-card.award.approved .cc-ico{background:#FCD116}
+.cert-card.pending{border-color:#FCD116}
+.cert-ready{display:flex;gap:14px;align-items:center;margin:0 0 18px;padding:14px 18px;border-radius:14px;background:#FCD116;color:#111;text-decoration:none;font-weight:600}
+.cert-ready .small{color:#3a3210;font-weight:500}
+.cert-ready .btn{background:#111;color:#FCD116;border-color:#111}
+.cert-ready:hover{filter:brightness(1.05)}
+.mb-row.top-award .mb-rank{color:#FCD116;font-weight:900}
+.mb-row.top-award{box-shadow:inset 3px 0 0 #FCD116}
+.champs{border-color:#FCD116;background:linear-gradient(180deg,#2a2410,var(--panel))}
+@media (max-width:700px){.cert-cards{grid-template-columns:1fr}.podium{gap:6px}.pod-medal{font-size:1.7rem}}
+/* v2.0 tour art */
+.t-podium{display:flex;align-items:flex-end;justify-content:center;gap:8px}
+.tp{display:flex;flex-direction:column;align-items:center;width:70px}
+.tp span{font-size:1.8rem;animation:pop .5s ease}
+.tp i{display:flex;align-items:center;justify-content:center;width:100%;border-radius:8px 8px 0 0;font:900 1.3rem Georgia,serif;font-style:normal;color:#111}
+.tp.p1 i{height:80px;background:#FCD116}.tp.p2 i{height:58px;background:#c0c7cf}.tp.p3 i{height:44px;background:#cd8a4b}
+.t-stamps{display:flex;align-items:center;justify-content:center;gap:12px}
+.t-stamp{width:108px;height:108px;border-radius:50%;border:4px solid;display:flex;flex-direction:column;align-items:center;justify-content:center;font:700 9px Arial,sans-serif;letter-spacing:.06em;transform:rotate(-8deg);background:#fffaf0}
+.t-stamp b{display:block;width:118%;padding:4px 0;margin:5px 0;font-size:12px;color:#fffaf0;text-align:center}
+.t-stamp.A{color:#C8102E;border-color:#C8102E}.t-stamp.A b{background:#C8102E}
+.t-stamp.M{color:#00785A;border-color:#00785A;transform:rotate(7deg)}.t-stamp.M b{background:#00785A}
+.t-cert-mini{width:110px;height:80px;border-radius:6px;background:#fffdf6;border:3px solid #C9A227;color:#111;font-size:1.8rem;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.t-cert-mini small{font:bold 11px Georgia,serif}
+.t-print{display:flex;align-items:center;justify-content:center;gap:22px}
+.t-qr{display:grid;grid-template-columns:repeat(7,12px);gap:0;padding:8px;background:#fff;border-radius:6px}
+.t-qr i{width:12px;height:12px;background:#fff}.t-qr i.on{background:#111}
+.t-printer{font-size:3rem;display:flex;flex-direction:column;align-items:center}
+.t-printer small{font-size:.8rem;color:var(--muted)}
+.cert-card .chip{white-space:nowrap}
+.cert-card>div:nth-child(2){flex:1 1 180px}
+@media (max-width:560px){.cert-card .btn{flex:1 1 100%;justify-content:center}.cert-card .cc-ico{width:46px;height:46px;font-size:1.8rem}}
+
+/* ---------- v2.0: your own certificate design ---------- */
+.tpl-slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+.tpl-thumb{background:#1b1b20;border:1px solid var(--border2);border-radius:10px;min-height:150px;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:10px;text-align:center}
+.tpl-thumb img{max-width:100%;max-height:220px;display:block;background:#fff}
+.tpl-editor{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.tpl-stage-wrap{background:#1b1b20;border:1px solid var(--border2);border-radius:12px;padding:12px}
+.tpl-stage{position:relative;width:100%;user-select:none;-webkit-user-select:none;touch-action:none;background:#fff}
+.tpl-stage>img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.tpl-box{position:absolute;border:1.5px dashed #2f6fd6;background:rgba(47,111,214,.08);cursor:move;display:flex;align-items:center;overflow:visible}
+.tpl-box>span{display:flex;align-items:center;width:100%;height:100%;line-height:1.05;white-space:nowrap;overflow:hidden;pointer-events:none;padding:0 2px}
+.tpl-box.sq>span{color:#2f6fd6!important;font-family:sans-serif!important;font-weight:800!important}
+.tpl-box.on{border:2px solid #D21034;background:rgba(210,16,52,.10);z-index:2}
+.tpl-h{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:3px;background:#2f6fd6;border:2px solid #fff;cursor:nwse-resize}
+.tpl-box.on .tpl-h{background:#D21034}
+.tpl-side{position:sticky;top:80px}
+.tpl-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid var(--border2);border-radius:8px;margin-bottom:6px;cursor:pointer;font-size:.88rem;background:var(--panel2)}
+.tpl-item.on{border-color:#D21034;background:#2a1418}
+@media(max-width:900px){.tpl-editor{grid-template-columns:1fr}.tpl-side{position:static}.tpl-stage-wrap{padding:6px}.tpl-h{width:20px;height:20px;right:-10px;bottom:-10px}}

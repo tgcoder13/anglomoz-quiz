@@ -162,6 +162,7 @@ async function renderDashboard() {
       </div>
       <div class="my-stats" id="myStats"></div>
     </div>
+    <div id="certReady"></div>
     <div class="dash-grid">
       <section>
         <div class="spread" style="margin-bottom:14px"><h2 style="margin:0">My Quizzes</h2>
@@ -177,6 +178,13 @@ async function renderDashboard() {
   $('#refreshBtn').onclick = renderDashboard;
   loadQuizList();
   loadHomeBoards();
+  call('GET', '/api/occupant/certificates').then(c => {
+    const box = $('#certReady'); if (!box) return;
+    const ready = [c.award.certificate, c.participation.certificate].filter(Boolean);
+    if (!ready.length) return;
+    const w = c.award.certificate;
+    box.innerHTML = `<a class="cert-ready" href="#/occupant/profile"><span style="font-size:2rem">${w ? ['🥇', '🥈', '🥉', '🎖', '🎖'][w.rank - 1] : '🎓'}</span><div style="flex:1"><b>${w ? `Congratulations! You finished ${PLACE_TXT[w.rank - 1]} overall.` : 'Your Certificate of Participation is ready!'}</b><div class="small">${ready.length === 2 ? 'Your winner\u2019s certificate and your Certificate of Participation are approved.' : 'It has been approved.'} Tap to view, download or print.</div></div><span class="btn sm">Open →</span></a>`;
+  }).catch(() => {});
   if (me.tourSeen !== Tour.VERSION && !window.__occTourShown) {
     window.__occTourShown = true;
     setTimeout(() => { if (!quizState && $('#quizList')) Tour.show('occupant', { onDone: () => { me.tourSeen = Tour.VERSION; call('POST', '/api/occupant/tour-seen', { version: Tour.VERSION }).catch(() => {}); } }); }, 500);
@@ -221,7 +229,7 @@ async function loadHomeBoards() {
     <div class="bar"><div class="a" style="width:${A.points / sum * 100}%"></div><div class="m" style="width:${M.points / sum * 100}%"></div></div>
     <div class="spread dim small" style="margin-top:8px"><span>avg ${A.average}%</span><span>avg ${M.average}%</span></div>`;
   // Leaderboard card with tabs
-  const tabs = [{ id: 'hall', title: `🏆 ${me.hall} ranking` }].concat(d.boards.map(b => ({ id: b.id, title: b.title })));
+  const tabs = [{ id: 'hall', title: `🏆 ${me.hall} ranking` }, { id: 'overall', title: `🌍 Overall Top ${d.overall ? d.overall.topAwards : 5} (whole competition)` }].concat(d.boards.map(b => ({ id: b.id, title: b.title })));
   $('#lbCard').innerHTML = `
     <div class="spread" style="margin-bottom:10px"><h3 style="margin:0">Leaderboard</h3></div>
     <select id="lbSelect" style="margin-bottom:12px">${tabs.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select>
@@ -240,16 +248,22 @@ async function loadHomeBoards() {
         + `<div style="margin-top:10px"><a class="btn ghost sm block" href="#/occupant/leaderboard/${id}">View full leaderboard →</a></div>`;
     } catch (e) { $('#lbBody').innerHTML = `<div class="error-box">${esc(e.message)}</div>`; }
   };
-  $('#lbSelect').onchange = e => e.target.value === 'hall' ? showHall() : showQuiz(e.target.value);
+  const showOverall = () => {
+    const o = d.overall;
+    if (!o || !o.rows.length) { $('#lbBody').innerHTML = `<div class="empty small" style="padding:20px">The overall ranking starts when the first counted quiz closes.</div>`; return; }
+    const rows = o.rows.slice(); if (o.me && !rows.some(r => r.me)) rows.push(o.me);
+    $('#lbBody').innerHTML = `<p class="dim small" style="margin-bottom:8px">Both halls together, all counted quizzes combined (${o.closedQuizzes} closed). The <b>Top ${o.topAwards}</b> get winners' certificates${o.approved ? ' <span class="chip ok">✓ Official</span>' : o.stillOpen ? ' · can still change' : ''}.</p>${miniBoard(rows.map(r => ({ ...r, extra: `${r.quizzes} quiz${r.quizzes === 1 ? '' : 'zes'}` })), o.topAwards)}`;
+  };
+  $('#lbSelect').onchange = e => e.target.value === 'hall' ? showHall() : e.target.value === 'overall' ? showOverall() : showQuiz(e.target.value);
   showHall();
 }
 
-function miniBoard(rows) {
+function miniBoard(rows, topLine) {
   const top = rows.slice(0, 10);
   const mine = rows.find(r => r.me);
   if (mine && !top.includes(mine)) top.push(mine);
   return `<div class="mini-board">${top.map(r => `
-    <div class="mb-row ${r.me ? 'me' : ''}">
+    <div class="mb-row ${r.me ? 'me' : ''} ${topLine && r.rank <= topLine ? 'top-award' : ''}">
       <span class="mb-rank">${r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : r.rank}</span>
       <span class="mb-name">${esc(r.name)}${r.me ? ' <span class="badge done" style="font-size:.65rem">You</span>' : ''}<small>${r.hall && r.hall !== me.hall ? hallTag(r.hall) + ' ' : ''}${esc(r.extra || '')}</small></span>
       <b class="mb-score">${r.score}<span class="dim">/${r.total}</span></b>
@@ -609,23 +623,52 @@ async function renderResult(attemptId) {
       <div class="row" style="justify-content:center;margin-top:22px">
         <a class="btn" href="#/occupant/dashboard">← My home</a>
         ${r.quiz.showLeaderboard ? `<a class="btn primary" href="#/occupant/leaderboard/${r.quiz.id}">🏆 Leaderboard</a>` : ''}
-        ${r.certStatus === 'approved' ? `<button class="btn" id="certBtn">🎓 My certificate</button>` : ''}
+        <a class="btn" href="#/occupant/profile">🎓 My certificates</a>
       </div>
-      ${r.certStatus && r.certStatus !== 'approved' && r.certStatus !== 'none' ? `<p class="small muted" style="margin-top:14px">🎓 ${esc(r.certMessage)}</p>` : ''}
+      ${r.certNote ? `<p class="small muted" style="margin-top:14px">🎓 ${esc(r.certNote)}</p>` : ''}
       ${r.newBadges && r.newBadges.length ? `<div style="max-width:520px;margin:20px auto 0;text-align:left"><div class="gold small" style="font-weight:700">🎉 New badge${r.newBadges.length > 1 ? 's' : ''} unlocked!</div>${r.newBadges.map(b => `<div class="new-badge"><span style="font-size:2rem">${b.icon}</span><div><b>${esc(b.name)}</b><div class="muted small">${esc(b.desc)}</div></div></div>`).join('')}</div>` : ''}
     </div>
     ${corrections}
   </div>`;
-  if ($('#certBtn')) $('#certBtn').onclick = () => openCertificate(attemptId);
-}
-async function openCertificate(attemptId) {
-  try { const { certificate } = await call('GET', `/api/occupant/attempts/${attemptId}/certificate`); Certificates.open(certificate); }
-  catch (e) { toast(e.message, 'error'); }
 }
 
 /* ---------------------------- PROFILE (v1.5) ---------------------------- */
-const certCell = h => h.certStatus === 'approved' ? `<button class="btn sm" data-cert="${h.attemptId}">${CERT_LABEL[h.certificate] || '📜 Certificate'}</button>` : h.certStatus === 'pending' ? '<span class="chip wait" title="Waiting for both hall admins to approve">⏳ Awaiting approval</span>' : h.certStatus === 'withheld' ? '<span class="dim small">Not issued</span>' : '<span class="dim small">⏳ After the quiz closes</span>';
-const CERT_LABEL = { first: '🥇 Recognition · 1st', second: '🥈 Recognition · 2nd', third: '🥉 Recognition · 3rd', fourth: '🎖 Recognition · 4th', fifth: '🎖 Recognition · 5th', merit: '📜 Participation', participation: '📜 Participation' };
+/* v2.0 certificates: one Participation certificate (own hall) + overall Top 5 winner's certificate (both halls) */
+const PLACE_TXT = ['1st', '2nd', '3rd', '4th', '5th'];
+const seenKey = c => 'amz_cert_seen_' + c.code;
+function certCards(d) {
+  const P = d.participation, A = d.award;
+  const card = (cls, icon, title, sub, st, btn) => `<div class="cert-card ${cls} ${st}">
+    <div class="cc-ico">${icon}</div>
+    <div style="flex:1;min-width:0"><b>${title}</b><div class="muted small">${sub}</div>
+      <div style="margin-top:8px">${st === 'approved' ? '<span class="chip ok">✓ Approved, ready to print</span>' : st === 'pending' ? '<span class="chip wait">⏳ Awaiting approval</span>' : st === 'withheld' ? '<span class="chip">Not issued</span>' : '<span class="chip">Not earned yet</span>'}</div></div>
+    ${btn || ''}</div>`;
+  return `<div class="cert-cards">
+    ${card('part', '📜', 'Certificate of Participation', esc(P.message), P.status, P.status === 'approved' ? '<button class="btn primary sm" data-mycert="participation">🎓 View &amp; print</button>' : '')}
+    ${card('award', A.certificate ? ['🥇', '🥈', '🥉', '🎖', '🎖'][A.certificate.rank - 1] : '🏆', A.certificate || A.status === 'pending' ? "Winner's Certificate of Recognition" : `Overall Top ${d.topAwards}: winner's certificate`, esc(A.message), A.status, A.status === 'approved' ? '<button class="btn primary sm" data-mycert="award">🏆 View &amp; print</button>' : '')}
+  </div>
+  <p class="dim small" style="margin:10px 0 0">📜 Participation: from your own hall, for taking at least one quiz, approved by your <b>${esc(me.hall)} Hall admin</b>. 🏆 Winners: the overall <b>Top ${d.topAwards}</b> of the whole competition (all counted quizzes combined), approved by <b>both</b> the Angola and Mozambique admins. Every certificate has a QR code anyone can scan to check it is genuine.</p>`;
+}
+async function loadMyCerts() {
+  const box = $('#myCerts'); if (!box) return;
+  let d;
+  try { d = await call('GET', '/api/occupant/certificates'); } catch (e) { box.innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+  if (!$('#myCerts')) return;
+  box.innerHTML = certCards(d);
+  $$('[data-mycert]').forEach(b => b.onclick = () => {
+    const c = b.dataset.mycert === 'award' ? d.award.certificate : d.participation.certificate;
+    const fresh = !Store.get(seenKey(c)); Store.set(seenKey(c), '1');
+    Certificates.open(c, { celebrate: fresh });
+  });
+  // First time a certificate is released: celebrate!
+  const newOnes = [d.award.certificate, d.participation.certificate].filter(c => c && !Store.get(seenKey(c) + '_party'));
+  if (newOnes.length) {
+    newOnes.forEach(c => Store.set(seenKey(c) + '_party', '1'));
+    Certificates.celebrate();
+    const w = newOnes.find(c => c.type === 'award');
+    toast(w ? `🏆 Congratulations! You finished ${PLACE_TXT[w.rank - 1]} overall. Your winner's certificate is ready!` : '🎉 Your Certificate of Participation is ready!', 'success', 6000);
+  }
+}
 async function renderProfile() {
   stopQuiz();
   renderNav();
@@ -661,6 +704,10 @@ async function renderProfile() {
       <div class="card stat"><div class="v">${st.podiums}</div><div class="l">🏆 Top-3 finishes</div></div>
     </div>
     <div class="card" style="margin-bottom:16px">
+      <h2 style="margin:0 0 12px">🎓 My certificates</h2>
+      <div id="myCerts"><div class="loading" style="padding:20px"><span class="spinner"></span></div></div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
       <div class="spread" style="margin-bottom:12px"><h2 style="margin:0">🏅 Badges</h2><span class="muted small">${earned.length} of ${d.badges.length} unlocked</span></div>
       <div class="badge-grid">${d.badges.map(b => `<div class="badge-card ${b.earned ? 'earned' : 'locked'}" title="${esc(b.desc)}">
         <div class="ico">${b.icon}</div><div class="nm">${esc(b.name)}</div><div class="ds">${esc(b.desc)}</div>
@@ -668,19 +715,18 @@ async function renderProfile() {
       </div>`).join('')}</div>
     </div>
     <div class="card" style="margin-bottom:16px">
-      <h2 style="margin:0 0 12px">🎓 My quizzes &amp; certificates</h2>
+      <h2 style="margin:0 0 12px">📚 My quizzes</h2>
       ${d.history.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>Quiz</th><th>Score</th><th class="hide-sm">Correct</th><th>Position</th><th class="hide-sm">Date</th><th class="hide-sm">Certificate</th></tr></thead>
+        <thead><tr><th>Quiz</th><th>Score</th><th class="hide-sm">Correct</th><th>Position</th><th class="hide-sm">Date</th></tr></thead>
         <tbody>${d.history.map(h => `<tr>
-          <td><b>${esc(h.title)}</b><div>${audienceTag(h.audience)}</div><div class="show-sm" style="margin-top:6px">${certCell(h)}</div></td>
+          <td><b>${esc(h.title)}</b><div>${audienceTag(h.audience)}</div></td>
           <td><b class="gold">${h.score}</b><span class="dim">/${h.total}</span> <span class="dim small">(${h.pct}%)</span></td>
           <td class="hide-sm">${h.correct}/${h.questionCount}</td>
           <td>${h.rank ? `${h.rank <= 3 ? ['🥇', '🥈', '🥉'][h.rank - 1] : '#' + h.rank} <span class="dim small">of ${h.participants}${h.final ? '' : ' (so far)'}</span>` : '<span class="dim">—</span>'}</td>
-          <td class="small hide-sm">${fmtDate(h.submittedAt)}</td>
-          <td class="hide-sm">${certCell(h)}</td></tr>`).join('')}
+          <td class="small hide-sm">${fmtDate(h.submittedAt)}</td></tr>`).join('')}
         </tbody></table></div>
-        <p class="dim small" style="margin:10px 0 0">Positions 1st to 5th get a <b>Certificate of Recognition</b>, and everyone else gets a <b>Certificate of Participation</b>. Certificates are released after the quiz closes and <b>both the Angola and Mozambique admins approve them</b>.</p>`
-        : `<div class="empty small" style="padding:20px">You haven't taken any quiz yet. Your certificates will appear here.</div>`}
+`
+        : `<div class="empty small" style="padding:20px">You haven't taken any quiz yet.</div>`}
     </div>
     <div class="grid g2">
       <div class="card"><h3>✏️ Edit my details</h3>
@@ -701,7 +747,7 @@ async function renderProfile() {
         </form></div>
     </div>
   </div>`;
-  $$('[data-cert]').forEach(b => b.onclick = () => openCertificate(b.dataset.cert));
+  loadMyCerts();
   $('#tourBtn').onclick = () => Tour.show('occupant');
   $('#pf').onsubmit = async e => {
     e.preventDefault();
