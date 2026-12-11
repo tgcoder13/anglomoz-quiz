@@ -128,3 +128,51 @@ function setBusy(btn, busy, text) {
   if (busy) { btn.dataset.label = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span> ${text || 'Please wait…'}`; }
   else { btn.disabled = false; if (btn.dataset.label) btn.innerHTML = btn.dataset.label; }
 }
+
+/* v2.2.2 — "Show password" button on every password box (login, sign-up, change password).
+   Works automatically for any password input added to the page later. */
+(function () {
+  const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 5C6.5 5 2.2 8.6 1 12c1.2 3.4 5.5 7 11 7s9.8-3.6 11-7c-1.2-3.4-5.5-7-11-7Zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9Zm0-2.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/></svg>';
+  const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3.3 2 2 3.3l3.1 3.1C3.2 7.8 1.7 9.8 1 12c1.2 3.4 5.5 7 11 7 2 0 3.8-.5 5.4-1.3l3.3 3.3 1.3-1.3L3.3 2ZM12 16.5A4.5 4.5 0 0 1 7.5 12c0-.8.2-1.5.5-2.1l1.6 1.6a2.5 2.5 0 0 0 2.9 2.9l1.6 1.6c-.6.3-1.3.5-2.1.5ZM12 5c5.5 0 9.8 3.6 11 7-.6 1.7-1.9 3.5-3.6 4.8l-2.6-2.6c.4-.7.7-1.4.7-2.2A4.5 4.5 0 0 0 12 7.5c-.8 0-1.6.2-2.2.6L7.6 5.9C9 5.3 10.4 5 12 5Z"/></svg>';
+  function setState(input, btn, show) {
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = (show ? EYE_OFF : EYE) + `<span>${show ? 'Hide' : 'Show'}</span>`;
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    btn.title = show ? 'Hide password' : 'Show password';
+  }
+  function enhance(input) {
+    if (input.dataset.pwEye) return;
+    input.dataset.pwEye = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'pw-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-eye';
+    btn.tabIndex = 0;
+    wrap.appendChild(btn);
+    setState(input, btn, false);
+    btn.addEventListener('mousedown', e => e.preventDefault()); // keep the cursor in the box
+    btn.addEventListener('click', () => {
+      const pos = input.selectionStart;
+      setState(input, btn, input.type === 'password');
+      input.focus();
+      try { if (pos != null) input.setSelectionRange(pos, pos); } catch (e) {}
+    });
+    // Hide it again when the form is sent, so the password is never left on screen.
+    if (input.form) input.form.addEventListener('submit', () => setState(input, btn, false));
+  }
+  function scan(root) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.matches && root.matches('input[type=password]')) enhance(root);
+    root.querySelectorAll('input[type=password]:not([data-pw-eye])').forEach(enhance);
+  }
+  function start() {
+    scan(document.body);
+    new MutationObserver(list => { for (const m of list) m.addedNodes.forEach(n => n.nodeType === 1 && scan(n)); })
+      .observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

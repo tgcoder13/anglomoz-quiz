@@ -15,13 +15,15 @@
     const q = new URLSearchParams(location.search);
     if (location.hash.startsWith('#/') && location.hash.length > 2) return location.hash;
     if (p === '/admin' || q.get('portal') === 'admin') return '#/admin';
+    if (p === '/judge' || q.get('portal') === 'judge') return '#/judge';
+    if (p === '/final' || q.get('screen') === 'final') return '#/final';
     if (p === '/occupant' || q.get('portal') === 'occupant') return q.get('mode') === 'signup' ? '#/occupant/signup' : '#/occupant';
     if (q.get('mode') === 'signup') return '#/occupant/signup';
     return session.get() || '#/';
   }
 
-  const sections = { home: window.HomePage, occupant: window.OccupantPortal, admin: window.AdminPortal };
-  const sectionOf = h => { const s = String(h).replace(/^#\/?/, '').split('/')[0]; return s === 'admin' || s === 'occupant' ? s : 'home'; };
+  const sections = { home: window.HomePage, occupant: window.OccupantPortal, admin: window.AdminPortal, judge: window.JudgePortal };
+  const sectionOf = h => { const s = String(h).replace(/^#\/?/, '').split('/')[0]; return s === 'admin' || s === 'occupant' || s === 'judge' ? s : 'home'; };
   let currentSection = null;
   let busy = false;
 
@@ -54,7 +56,7 @@
     document.body.dataset.section = sec;
     const sub = document.getElementById('brandSub');
     if (sub) sub.textContent = sections[sec].title;
-    document.title = sec === 'home' ? 'AngloMoz Quiz Competition — Angola × Mozambique Hall' : sections[sec].title + ' — AngloMoz Quiz';
+    document.title = sec === 'home' ? (Router.current === '#/final' ? 'The Final (live) — AngloMoz Quiz' : 'AngloMoz Quiz Competition — Angola × Mozambique Hall') : sections[sec].title + ' — AngloMoz Quiz';
     sections[sec].route();
   }
 

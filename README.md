@@ -7,35 +7,64 @@ A quiz competition website with two portals:
 |---|---|---|
 | Home / Hall standings | `/` | Everyone |
 | **Occupant Portal** | `/#/occupant` (or `/occupant`) | Hall occupants sign up, take quizzes, see results and leaderboards |
-| **Admin Portal** | `/#/admin` (or `/admin`) | Organisers upload and schedule quizzes, view results, manage occupants |
+| **Admin Portal** | `/#/admin` (or `/admin`) | Organisers upload and schedule quizzes, view results, manage occupants, run the Final as quizmaster |
+| Judges | `/judge` | The 4 Final judges: live view, point adjustments, approvals |
+| Final big screen | `/final` | Projector view of the live Final (no login) |
 
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 2.4: new Final rounds and the dramatic reveal
+- **Normal round**: a **number board (1 to 30)**. Finalists take turns, alternating **Angola, Mozambique, Angola...**. The finalist whose turn it is taps a number on their phone and answers that question **alone**. Every pick shows straight away on the big screen, the admins' and the judges' screens. The quizmaster can also pick a number (or a random one) for a finalist with a phone problem.
+- **Team round**: the same board, but the **halls** take turns. Every member of the picking hall locks in their own answer; the hall scores the **average**.
+- **Speed round**: the questions **keep coming** on each phone (no choosing). Finalists can **skip**. Default: **20 questions in 1 minute 30 seconds**.
+- **Knockout**: no questions. The scores so far are added up and the **top 2 of each hall** go through. Everyone sees the **names only**; the scores stay hidden (except for admins and judges) until the end.
+- **Final stage**: the 4 qualifiers each answer **10 questions** on their phones. When all have finished, **any 3 of the 4 judges press End quiz**, then the judges reveal the places **one at a time from 5th to 1st** with a drumroll, a countdown, a full-screen reveal on every screen and confetti for the champion.
+- **Places**: 1st to 4th by the final stage score (ties go to the higher earlier total); **5th = the best knocked-out finalist**. The **hall of the 1st-place finalist wins**.
+- Normal, Team and Speed are optional (at least one). Board size, turns, seconds and points can be changed in *Final -> Rounds*.
+- An older (v2.3) Final is reset to "Getting ready" automatically on update; the title, finalists and question pool are kept.
+
+## What's new in version 2.3: the live, multi-round Grand Final
+- **No emoji** anywhere on the site. Medals are shown as 1st to 5th, and badges use short text labels.
+- **3 to 5 rounds**, chosen in *Final → Rounds*: Normal, Team (each finalist answers alone; the hall gets the team average), Individual speed (faster correct answers earn a bonus), Knockout (the lowest scorers are knocked out until 4 remain, then the 4 do a speed run and the best of them is the Final champion), and a Tie-breaker that is only played if the halls are level.
+- **Quizmaster sync**: an admin runs *Final → Quizmaster*: **Start the Final**, then **Show question**, **Start timer**, **Reveal answer**, **End round**, **Next round**. Finalists' phones, judges, admins, the home page and the projector page (`/final`, no login) all follow at the same moment. Finalists tap one answer before the timer ends.
+- **Question pool of 100 to 150** with pages, search and filters, and **Remove questions** buttons (all, generated, own, or seen). The Final uses **60% own questions** (written, uploaded or pasted by the admins) and **40% generated** ones. A question that any finalist already answered in an earlier quiz is **never used**.
+- **4 judges** (added by Twingod in *Final → Judges*, log in at `/judge` or with *Judge login* on the Admin page). Judges see every answer live, can **add or remove points with a written reason** (shown to everyone), and must approve each round. The next round only starts, and the winner is only announced, after **at least 3 of the 4 judges approve**.
+- Server: `final.js` (engine and routes), judges in `db.judges`. An older v2.2 Final is converted automatically; finalists and the pool are kept.
+
+## What's new in version 2.2: the Grand Final
+- **Final** (admin) and a **Final card** at the top of the occupant's *My Quizzes*, plus a live **Final page** and a Final box on the public home page.
+- Each hall admin nominates **4 or 5** finalists from their highest scorers; occupants see if they qualified.
+- One shared Final question pool: 80 built-in Nigeria-focused suggestions — well-known facts and 2024–2026 current affairs (`final-questions.js`, Art/Education/Science/Mathematics; regenerate it with `python3 tools/build-final-questions.py`), the question bank, or new questions.
+- Both halls click “ready”, then an admin starts it: the same questions for every finalist (shuffled), one shared countdown, strict anti-cheat.
+- Live scoreboard (progress live, scores on submit); hall score = average of its finalists; champion hall crowned; corrections after the end.
+- Every password box has a Show/Hide button (added automatically by `public/js/common.js`).
+- Data lives in `db.final` (saved to MongoDB as a meta field).
+
 ## What's new in version 2.1: your own certificate design
-- **🎨 Upload your own certificate design** (Admin → 🎓 Certificates → 🎨 Certificate design) and place the details on it by dragging boxes:
+- **Upload your own certificate design** (Admin → Certificates → Certificate design) and place the details on it by dragging boxes:
   name, hall, matric no, position, score, points, quiz list, date, year, certificate ID, QR code, approval stamps, approver names and your own text.
   Each box has font, colour, alignment, bold, italic and CAPITALS options; the text shrinks to fit its box. Landscape and portrait designs both print on A4.
 - Designs: winners, participation (both halls), and an optional per-hall participation design. Hall admins edit the shared designs and their own hall's; Twingod edits all.
-- **🔒 Certificates can be printed or downloaded only after approval**, by occupants and admins alike.
+- **Certificates can be printed or downloaded only after approval**, by occupants and admins alike.
 - Fix: certificate approvals are now stored in MongoDB.
 
 ## What's new in version 2.0: competition certificates
-- **🏆 Overall Top 5 winners**: everyone's points from every *closed* quiz that has **"🏆 Counts towards the Overall Top 5"** ticked are added up (ties: less total time wins). The overall 1st–5th get a winner's **Certificate of Recognition**. Released only when **both** the Angola admin and the Mozambique admin approve. If another counted quiz closes or scores change, both approvals reset automatically.
-- **📜 Participation, one per occupant**: everyone who has submitted at least one quiz gets a Certificate of Participation **issued by their own hall**, listing the quizzes they took. **Only their own hall admin approves it** (one by one, selected, or "Approve all pending").
-- **🖨 Printing**: occupants print or download their own approved certificates (Profile → My certificates). Admins print the winners, or all/selected participation certificates, at once, **one per A4 landscape page** (or Save as PDF), in groups of 50 for big lists.
+- **Overall Top 5 winners**: everyone's points from every *closed* quiz that has **"Counts towards the Overall Top 5"** ticked are added up (ties: less total time wins). The overall 1st–5th get a winner's **Certificate of Recognition**. Released only when **both** the Angola admin and the Mozambique admin approve. If another counted quiz closes or scores change, both approvals reset automatically.
+- **Participation, one per occupant**: everyone who has submitted at least one quiz gets a Certificate of Participation **issued by their own hall**, listing the quizzes they took. **Only their own hall admin approves it** (one by one, selected, or "Approve all pending").
+- **Printing**: occupants print or download their own approved certificates (Profile → My certificates). Admins print the winners, or all/selected participation certificates, at once, **one per A4 landscape page** (or Save as PDF), in groups of 50 for big lists.
 - **Official stamps & QR code**: every certificate shows the approving admin's hall stamp (both halls on winners' certificates) and a **QR code** that opens the website's verify check.
-- **🌍 Overall leaderboard** on My Home, an **Official Overall Champions** podium on the home page once both halls approve, a confetti celebration when a certificate is released, and a new "What's new" tour (v2.0).
+- **Overall leaderboard** on My Home, an **Official Overall Champions** podium on the home page once both halls approve, a confetti celebration when a certificate is released, and a new "What's new" tour (v2.0).
 - Twingod (super admin) can see everything, withhold a winner's certificate and remove approvals, but cannot approve.
 
 ## What's new in version 1.5
 
 **For occupants**
-- **Profile page** (👤 Profile in the top bar): stats (quizzes, points, average, accuracy, best finish, wins), editable room/department/phone/email, and change password.
+- **Profile page** (Profile in the top bar): stats (quizzes, points, average, accuracy, best finish, wins), editable room/department/phone/email, and change password.
 - **11 badges**: First Steps, Sharp Mind (80%+), Perfect Score, Speedster, On Fire (3 in a row), Podium Finish, Champion, Regular (5 quizzes), Veteran (10), Fair Play, Hall Hero. New badges pop up on the result page.
 - **Certificates** with both hall logos: **Certificate of Recognition** for 1st to 5th place and **Certificate of Participation** for everyone else.
-- **Approval by both halls:** after a quiz closes, the certificates stay hidden until the **Angola admin AND the Mozambique admin** both approve the list on the admin **🎓 Certificates** page. Admins can untick (withhold) anyone. If scores or positions change after approval (answer key edited, attempt reset, certificate withheld), the approval is cancelled automatically and both must approve again. The super admin can see the status, withhold, and remove approvals, but cannot approve. Admin previews carry a "PREVIEW – NOT YET APPROVED" watermark. Only approved certificates pass *Verify a certificate*.
-- **"What's new" tutorial:** a popup walks through each new feature one slide at a time (Next/Back, dots, swipe on phones, Skip). It shows once per account (remembered on the server, so it works on any device). Replay it from *Profile → ✨ What's new* (occupants) or *✨ What's new* in the sidebar (admins). Download as an image or print / save as PDF. Each has an ID that anyone can check from the home page (footer → *Verify a certificate*). Admins can open any occupant's certificate from the Results page (🎓).
+- **Approval by both halls:** after a quiz closes, the certificates stay hidden until the **Angola admin AND the Mozambique admin** both approve the list on the admin **Certificates** page. Admins can untick (withhold) anyone. If scores or positions change after approval (answer key edited, attempt reset, certificate withheld), the approval is cancelled automatically and both must approve again. The super admin can see the status, withhold, and remove approvals, but cannot approve. Admin previews carry a "PREVIEW – NOT YET APPROVED" watermark. Only approved certificates pass *Verify a certificate*.
+- **"What's new" tutorial:** a popup walks through each new feature one slide at a time (Next/Back, dots, swipe on phones, Skip). It shows once per account (remembered on the server, so it works on any device). Replay it from *Profile → What's new* (occupants) or *What's new* in the sidebar (admins). Download as an image or print / save as PDF. Each has an ID that anyone can check from the home page (footer → *Verify a certificate*). Admins can open any occupant's certificate from the Results page ().
 
 **For quiz creators**
 - **Questions per occupant**: upload a pool (e.g. 60) and choose how many each person gets (All / 10 / 20 / 30 / any number).
@@ -47,7 +76,7 @@ so it works inside embedded previews and on slow hostel networks.
   - Test (40 people, 20 of 50 questions): same question at the same number, 305 pairs with plain random vs **1** with hard shuffle; roommates had the same answer letter on a shared question **0** times (36 with plain random).
 - The Results page shows a **Question variety** card (how often each question was given and how many questions roommates shared).
 
-**Question bank & tags** (🏦 in the admin sidebar)
+**Question bank & tags** (in the admin sidebar)
 - Keep reusable questions with tags such as Sports, History, Round 1. Import CSV (optional `tags` column) or pasted text (optional `Tags: Sports` line), or add one by one.
 - Filter by tag, search, bulk-tag, delete, and create a quiz from selected questions.
 - **Build a random quiz**: pick tags + how many; least-used questions are picked first.
@@ -128,10 +157,10 @@ See **[DEPLOY-GUIDE.md](DEPLOY-GUIDE.md)** for step-by-step instructions using f
 ### Sharing questions between halls (Suggestions)
 - When a hall admin uploads an **Angola-only** or **Mozambique-only** quiz, its questions (with answers) are shared with the other hall's admin as **suggestions**. Untick "Share these questions…" in the editor to keep a quiz private. Joint ("both halls") quizzes are not shared.
 - **Suggestions** page (sidebar, with a count of new ones): tick questions, then either start a new quiz with them or add them to one of your existing quizzes. You can also **Dismiss** ones you don't want, and they stay dismissed.
-- In the quiz editor, **💡 Add from … suggestions** adds them straight into the quiz you're writing. Copied questions are tagged "from Mozambique" / "from Angola" and can be edited freely.
+- In the quiz editor, **Add from … suggestions** adds them straight into the quiz you're writing. Copied questions are tagged "from Mozambique" / "from Angola" and can be edited freely.
 
 ### English check when uploading
-- **✍️ Check English** in the quiz editor checks spelling, grammar and punctuation in the title, questions, options and explanations (British English, via the free LanguageTool service, with a basic built-in checker if it can't be reached).
+- **Check English** in the quiz editor checks spelling, grammar and punctuation in the title, questions, options and explanations (British English, via the free LanguageTool service, with a basic built-in checker if it can't be reached).
 - It runs automatically when you **Save / Publish** and after a CSV or paste import. Click a suggestion to fix it, **Ignore** it, or add a word (such as a name) to the shared **dictionary**.
 - **Fix all safe ones** never changes names (capitalised words) or answer options. Check those yourself.
 

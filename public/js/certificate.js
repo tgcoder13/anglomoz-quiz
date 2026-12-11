@@ -6,12 +6,12 @@
 (function () {
   const HALL_INK = { Angola: '#C8102E', Mozambique: '#00785A' };
   const KIND = {
-    first: { title: 'Certificate of Recognition', place: '1st', medal: '1st', color: '#C9A227', label: '🥇 Winner · 1st place' },
-    second: { title: 'Certificate of Recognition', place: '2nd', medal: '2nd', color: '#8E99A4', label: '🥈 Winner · 2nd place' },
-    third: { title: 'Certificate of Recognition', place: '3rd', medal: '3rd', color: '#B0703A', label: '🥉 Winner · 3rd place' },
-    fourth: { title: 'Certificate of Recognition', place: '4th', medal: '4th', color: '#1F6FB5', label: '🎖 Winner · 4th place' },
-    fifth: { title: 'Certificate of Recognition', place: '5th', medal: '5th', color: '#7B4FB5', label: '🎖 Winner · 5th place' },
-    participation: { title: 'Certificate of Participation', medal: '★', color: '#007a5e', label: '📜 Participation' },
+    first: { title: 'Certificate of Recognition', place: '1st', medal: '1st', color: '#C9A227', label: 'Winner · 1st place' },
+    second: { title: 'Certificate of Recognition', place: '2nd', medal: '2nd', color: '#8E99A4', label: 'Winner · 2nd place' },
+    third: { title: 'Certificate of Recognition', place: '3rd', medal: '3rd', color: '#B0703A', label: 'Winner · 3rd place' },
+    fourth: { title: 'Certificate of Recognition', place: '4th', medal: '4th', color: '#1F6FB5', label: 'Winner · 4th place' },
+    fifth: { title: 'Certificate of Recognition', place: '5th', medal: '5th', color: '#7B4FB5', label: 'Winner · 5th place' },
+    participation: { title: 'Certificate of Participation', medal: '★', color: '#007a5e', label: 'Participation' },
   };
   const imgCache = {};
   const loadImg = src => imgCache[src] || (imgCache[src] = new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }));
@@ -226,7 +226,7 @@
     ctx.fillStyle = '#111'; ctx.font = `bold 50px ${SERIF}`;
     ctx.fillText('AngloMoz Quiz Competition', W / 2, 192);
     ctx.fillStyle = '#5b5446'; ctx.font = `20px ${SERIF}`;
-    ctx.fillText(award ? 'Angola Hall  ⚔  Mozambique Hall' : `Issued by ${c.issuer || c.hall} Hall of Residence`, W / 2, 228);
+    ctx.fillText(award ? 'Angola Hall   Mozambique Hall' : `Issued by ${c.issuer || c.hall} Hall of Residence`, W / 2, 228);
     // ribbon for winners
     if (award) {
       const rw = 360, rx = W / 2 - rw / 2, ry = 246;
@@ -349,11 +349,11 @@
     list = (list || []).filter(c => c.status === 'approved'); // only approved certificates can ever be printed
     if (!list.length) { toast('There are no approved certificates to print.', 'error'); return; }
     let cancelled = false;
-    const m = modal(`<h3>🖨 Preparing ${list.length} ${esc(title)}</h3>
+    const m = modal(`<h3>Preparing ${list.length} ${esc(title)}</h3>
       <p class="muted small" style="margin:0 0 12px">Each certificate goes on its own A4 page. In the print window, choose your printer or <b>Save as PDF</b>.</p>
       <div class="pbar"><div id="pmBar" style="width:0"></div></div>
       <p class="small muted" id="pmTxt" style="margin:8px 0 0">0 of ${list.length} ready</p>
-      <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="pmCancel">Cancel</button><button class="btn primary" id="pmGo" disabled>🖨 Print now</button></div>`, { onClose: () => { cancelled = true; } });
+      <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" id="pmCancel">Cancel</button><button class="btn primary" id="pmGo" disabled>Print now</button></div>`, { onClose: () => { cancelled = true; } });
     m.el.querySelector('#pmCancel').onclick = () => { cancelled = true; m.el.remove(); clearPrintArea(); };
     clearPrintArea();
     for (let i = 0; i < list.length; i++) {
@@ -374,10 +374,10 @@
     const approved = c.status === 'approved';
     const pendingNote = c.status && c.status !== 'approved'
       ? ` · <span class="gold">Preview only: ${c.type === 'award' || c.kind !== 'participation' ? 'occupants can download it after both hall admins approve' : 'the occupant can download it after the hall admin approves'}</span>` : '';
-    const m = modal(`<h3>🎓 ${esc(k.title)}</h3>
+    const m = modal(`<h3>${esc(k.title)}</h3>
       <p class="muted small" style="margin:0 0 10px">${esc(c.name)} · ${c.type === 'award' || c.kind !== 'participation' ? `Overall ${esc(k.place || '')} place` : `Issued by ${esc(c.issuer || c.hall)} Hall`}${pendingNote}</p>
       <div class="cert-wrap" id="certBox"><div class="loading"><span class="spinner"></span></div></div>
-      <div class="cert-tools">${approved ? '' : '<span class="small muted" style="margin-right:auto;align-self:center">🔒 Printing and downloading unlock after approval.</span>'}<button class="btn ghost" data-close>Close</button>${approved ? '<button class="btn" id="certPrint">🖨 Print / Save as PDF</button><button class="btn primary" id="certDl">⬇ Download image</button>' : ''}</div>`, { wide: true });
+      <div class="cert-tools">${approved ? '' : '<span class="small muted" style="margin-right:auto;align-self:center">Printing and downloading unlock after approval.</span>'}<button class="btn ghost" data-close>Close</button>${approved ? '<button class="btn" id="certPrint">Print / Save as PDF</button><button class="btn primary" id="certDl">Download image</button>' : ''}</div>`, { wide: true });
     m.el.querySelector('.modal').style.maxWidth = '980px';
     let cv;
     try { cv = await draw(c); } catch (e) { $('#certBox').innerHTML = `<div class="error-box">Could not draw the certificate: ${esc(e.message)}</div>`; return; }

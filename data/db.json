@@ -8,7 +8,7 @@
       "hash": "c926e124e7d74f55e63566608edf4c571b994dc37de632b20cc87ee5fcdabe416d7273a3aaa193201b492d84f977890566abf8f35a833527db410f35f220470a",
       "createdAt": "2026-12-01T21:32:08.542Z",
       "hall": "Angola",
-      "tourSeen": "2.0"
+      "tourSeen": "2.2"
     },
     {
       "id": "adm_3c4b1a46748523a1",
@@ -16,7 +16,8 @@
       "salt": "a9a9f57e6cb95400d2de10b1bd9c819e",
       "hash": "597bf1e418915cd0da8a75fa7b84a2bfd396884ab2e0ace2437c9367adf0be273a83df542f7775db3dd92373bc2c541aab9be0893641f8e12947c236b9f08ccc",
       "createdAt": "2026-12-01T21:32:08.542Z",
-      "hall": "Mozambique"
+      "hall": "Mozambique",
+      "tourSeen": "2.2"
     },
     {
       "id": "adm_ba15c7ad47df0f65",
@@ -53,5 +54,28 @@
     "awardWithheld": [],
     "participation": {}
   },
-  "certTemplates": []
+  "certTemplates": [],
+  "final": {
+    "title": "AngloMoz Grand Final",
+    "status": "setup",
+    "questionCount": 30,
+    "timeLimit": 20,
+    "nominees": {},
+    "ready": {
+      "Angola": {
+        "by": "ANG/26/27/002",
+        "at": "2026-12-06T02:28:28.316Z"
+      },
+      "Mozambique": {
+        "by": "MOZ/20/27/002",
+        "at": "2026-12-06T02:45:46.732Z"
+      }
+    },
+    "pool": [],
+    "questions": [],
+    "attempts": [],
+    "startedAt": null,
+    "endsAt": null,
+    "endedAt": null
+  }
 }

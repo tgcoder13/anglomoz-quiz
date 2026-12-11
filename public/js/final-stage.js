@@ -1,0 +1,409 @@
+/* The Grand Final: the shared live stage.
+   Every device (finalists, judges, admins, the big screen and the home page) polls the same state
+   and draws it with these helpers, so everyone sees the same round, board and question at the same time.
+   It also plays the end-of-Final reveal (5th place down to 1st) on every screen at the same moment. */
+(function () {
+  const PHASE_LABEL = { intro: 'Round starting', pick: 'Picking a number', shown: 'Get ready', open: 'Answer now', locked: 'Time is up', reveal: 'Answer revealed', running: 'In progress', summary: 'Round complete', ceremony: 'The reveal' };
+  const HALL_SHORT = { Angola: 'ANG', Mozambique: 'MOZ' };
+  const PLACE = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
+  const num = n => (Math.round((n || 0) * 10) / 10).toString();
+  const pts = n => `${num(n)} point${Math.abs(n) === 1 ? '' : 's'}`;
+  const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  let offset = 0;
+  const serverNow = () => Date.now() + offset;
+  const phaseLabel = st => {
+    const ph = st.run && st.run.phase, R = st.round;
+    if (ph === 'locked' && R && R.kind === 'self') return 'Finished';
+    if (ph === 'reveal' && R && R.key === 'knockout') return 'Going through';
+    if (ph === 'reveal' && R && R.key === 'speed') return 'Results';
+    return PHASE_LABEL[ph] || '';
+  };
+
+  function roundStrip(st) {
+    if (!st.rounds) return '';
+    return `<div class="fs-strip">${st.rounds.map((r, i) => {
+      const cur = st.run && st.run.r === i && st.status === 'live' && st.run.phase !== 'ceremony';
+      return `<div class="fs-chip ${r.status} ${cur ? 'cur' : ''}"><span class="n">${i + 1}</span><span>${esc(r.name)}</span></div>`;
+    }).join('')}</div>`;
+  }
+  function hallBoard(st, big) {
+    if (!st.halls) {
+      const box = h => `<div class="fs-hall ${h}"><img src="${HALL_LOGO[h]}" alt=""><div style="min-width:0"><div class="fs-hall-n">${h.toUpperCase()} HALL</div><div class="fs-hall-p fs-hidden">?</div></div></div>`;
+      return `<div class="fs-halls">${box('Angola')}<div class="fs-vs">VS</div>${box('Mozambique')}</div><div class="dim small center" style="margin-top:6px">Scores are hidden until the final reveal.</div>`;
+    }
+    const [A, M] = st.halls, lead = A.total === M.total ? null : (A.total > M.total ? 'Angola' : 'Mozambique');
+    const box = h => `<div class="fs-hall ${h.hall} ${lead === h.hall ? 'lead' : ''}">
+      <img src="${HALL_LOGO[h.hall]}" alt="">
+      <div style="min-width:0"><div class="fs-hall-n">${h.hall.toUpperCase()} HALL</div>
+        <div class="fs-hall-p">${num(h.total)}</div>
+        ${big ? '' : `<div class="dim small">${(st.rounds || []).map((r, i) => r.status === 'pending' || !['normal', 'team', 'speed'].includes(r.key) ? '' : `${esc(r.name.split(' ')[0])} ${num((h.rounds || [])[i] || 0)}`).filter(Boolean).join(' &middot; ') || 'No points yet'}</div>`}
+      </div></div>`;
+    return `<div class="fs-halls">${box(A)}<div class="fs-vs">VS</div>${box(M)}</div>${st.status === 'ended' ? '<div class="dim small center" style="margin-top:6px">Hall points from the Normal, Team and Speed rounds. The winner is the hall of the 1st-place finalist.</div>' : ''}`;
+  }
+  function playerList(st, opts) {
+    if (!st.players) return '';
+    const R = st.round, ph = st.run && st.run.phase, q = st.question;
+    const rows = st.players.slice().sort((x, y) => (x.out - y.out) || ((x.rank || 99) - (y.rank || 99)) || x.hall.localeCompare(y.hall));
+    return `<div class="fs-players">${rows.map((p, i) => {
+      let tag = '';
+      if (p.out) tag = '<span class="fs-tag out">Knocked out</span>';
+      if (R && R.kind === 'board' && p.playing) {
+        if (ph === 'pick') tag = `<span class="fs-tag wait">${R.key === 'team' ? 'Team picking' : 'Picking'}</span>`;
+        else if (q && ph === 'reveal') tag = `<span class="fs-tag ${p.result}">${p.result === 'right' ? 'Right' : p.result === 'wrong' ? 'Wrong' : p.left ? 'Left page' : 'No answer'}${p.choice !== undefined && p.choice !== null ? ' (' + letter(p.choice) + ')' : ''}</span>`;
+        else if (q && p.choice !== undefined) tag = `<span class="fs-tag ans">${p.left ? 'Left page' : 'Picked ' + letter(p.choice)}${p.ms !== undefined && !p.left ? ' &middot; ' + (p.ms / 1000).toFixed(1) + 's' : ''}</span>`;
+        else if (q) tag = p.answered ? '<span class="fs-tag ans">Locked in</span>' : (ph === 'open' ? '<span class="fs-tag wait">Thinking</span>' : '<span class="fs-tag">Answering</span>');
+      }
+      if (R && R.kind === 'self' && p.progress) {
+        const pr = p.progress;
+        tag = `<span class="fs-tag ${pr.done ? 'right' : 'ans'}">${pr.done ? 'Done' : `${pr.i + 1}/${pr.count}`}${p.roundCorrect !== undefined ? ` &middot; ${p.roundCorrect} right` : ''}</span>`;
+      }
+      if (R && R.key === 'final' && !p.playing && !p.out) tag = '<span class="fs-tag out">Watching</span>';
+      return `<div class="fs-player ${p.hall} ${p.me ? 'me' : ''} ${p.out ? 'dimmed' : ''}">
+        <span class="fs-rank">${p.rank || initials(p.name).slice(0, 1)}</span>
+        <span class="fs-pname">${esc(p.name)}${p.me ? ' <span class="chip ok">You</span>' : ''}<span class="dim small"> ${HALL_SHORT[p.hall] || ''}${p.leaves && opts.priv ? ' &middot; left page ' + p.leaves + 'x' : ''}</span></span>
+        ${tag}${p.individual !== undefined ? `<b class="fs-ppts" title="Points from the Normal, Team and Speed rounds">${num(p.individual)}</b>` : ''}${opts.priv && R && R.key === 'final' && p.playing ? `<b class="fs-ppts" title="Final stage points" style="color:#8cc4f5">${num(p.finalPts)}</b>` : ''}</div>`;
+    }).join('')}</div><div class="dim small" style="margin-top:6px">${st.hideScores ? 'Scores stay hidden from the knockout until the final reveal.' : 'Ranked by points from the Normal, Team and Speed rounds.'}${opts.priv && R && R.key === 'final' ? ' Blue: final stage points (judges and admins only).' : ''}</div>`;
+  }
+
+  /* ---------- board rounds (Normal, Team) ---------- */
+  function whoLine(c, R) { return c ? (c.name ? `<b>${esc(c.name)}</b> ${hallTag(c.hall)}` : `<b>${esc(c.hall)} Hall</b> ${R.key === 'team' ? '(the whole team)' : ''}`) : ''; }
+  function boardView(st, opts, mini) {
+    const b = st.board, R = st.round, ph = st.run.phase, me = st.me || {}, c = b.current;
+    const canPick = opts.onAnswer && me.canPick;
+    let head;
+    if (ph === 'intro') head = `<b>${b.turns} turns</b> on a board of ${b.size}. ${b.next ? `First up: ${whoLine(b.next, R)}` : ''}`;
+    else if (ph === 'pick') head = canPick ? `<b class="gold">Your ${R.key === 'team' ? 'team\'s ' : ''}turn! Tap a number.</b>` : `${whoLine(c, R)} ${c && c.name ? 'is' : 'are'} choosing a number&hellip;`;
+    else head = `Number <b>${c && c.n}</b> &middot; ${whoLine(c, R)} ${R.key === 'team' ? 'answer' : 'answers'}`;
+    const cells = Array.from({ length: b.size }, (_, i) => {
+      const n = i + 1, p = b.picks[n];
+      if (p) {
+        const cur = c && c.n === n && ph !== 'pick';
+        const res = p.done ? (R.key === 'team' ? `${p.right}/${p.of}` : (p.right ? 'Right' : 'Wrong')) : (cur ? 'Now' : '');
+        return `<div class="fs-cell picked ${p.hall} ${cur ? 'cur' : ''} ${p.done ? (p.right ? 'ok' : 'no') : ''}" title="${esc(p.name)}"><span class="cn">${n}</span><span class="cw">${esc(R.key === 'team' ? HALL_SHORT[p.hall] : initials(p.name))}</span>${res ? `<span class="cr">${res}</span>` : ''}</div>`;
+      }
+      return canPick ? `<button class="fs-cell free can" data-pick="${n}">${n}</button>` : `<div class="fs-cell free">${n}</div>`;
+    }).join('');
+    if (mini) return `<div class="fs-boardwrap mini"><div class="dim small" style="margin-bottom:6px">The board &middot; turn ${b.turn + 1} of ${b.turns}</div><div class="fs-board mini">${cells}</div></div>`;
+    return `<div class="fs-boardwrap">
+      <div class="fs-qhead"><div><div class="fs-phase ${ph}">${phaseLabel(st)}</div><div class="dim small">${esc(R.name)} &middot; turn ${Math.max(0, b.turn) + (ph === 'intro' ? 0 : 1)} of ${b.turns}</div></div></div>
+      <div class="fs-turn">${head}</div>
+      <div class="fs-board ${canPick ? 'pickable' : ''} ${opts.big ? 'big' : ''}" style="--cols:${b.size > 30 ? 8 : b.size > 20 ? 6 : 5}">${cells}</div>
+      ${b.upcoming && b.upcoming.length ? `<div class="dim small" style="margin-top:10px">Next turns: ${b.upcoming.filter(Boolean).map(x => x.name ? `${esc(x.name)} (${HALL_SHORT[x.hall]})` : `${x.hall} Hall`).join(' &rarr; ')}</div>` : ''}
+    </div>`;
+  }
+  function questionPanel(st, opts) {
+    const q = st.question, ph = st.run.phase, me = st.me || {}, R = st.round, c = st.board && st.board.current;
+    const canAnswer = opts.onAnswer && me.canAnswer;
+    const myPick = me.answer ? me.answer.o : null;
+    const clock = ph === 'open' ? `<div class="fs-clock" data-ends="${st.run.endsAt}" data-total="${R.seconds}">${Math.max(0, Math.ceil((st.run.endsAt - st.serverNow) / 1000))}</div>`
+      : `<div class="fs-clock idle">${ph === 'shown' ? R.seconds + 's' : ph === 'locked' ? 'Time up' : 'Answer'}</div>`;
+    const opt = (o, i) => {
+      let cls = '';
+      if (q.answer !== null && q.answer !== undefined && (ph === 'reveal' || opts.priv)) cls = i === q.answer ? (ph === 'reveal' ? 'right' : 'key') : '';
+      if (myPick === i) cls += ph === 'reveal' && i !== q.answer ? ' wrong mine' : ' mine';
+      return `<button class="fs-opt ${cls}" ${canAnswer ? `data-opt="${i}" data-q="${q.id}"` : 'disabled'}><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`;
+    };
+    let note = '';
+    if (me.player) {
+      if (!me.playing) note = R.key === 'team' ? 'This question belongs to the other hall. Watch and wait for your team\'s turn.' : `This is ${c && c.name ? esc(c.name) + '\u2019s' : 'another finalist\u2019s'} question. Wait for your turn.`;
+      else if (me.answer && me.answer.left) note = 'You left the Final page, so this question was forfeited.';
+      else if (me.answer && ph !== 'reveal') note = `Your answer <b>${letter(me.answer.o)}</b> is locked in.`;
+      else if (ph === 'shown') note = 'Read the question. You can answer when the timer starts.';
+      else if (ph === 'open' && !me.answer) note = '<b>Tap your answer now.</b> You cannot change it after tapping.';
+      else if (ph === 'locked' && !me.answer) note = 'Time is up. No answer was recorded for you.';
+      else if (ph === 'reveal') note = myPick === null || myPick === undefined ? 'No answer from you this time.' : myPick === q.answer ? '<b>Correct!</b>' : 'Not this time.';
+    }
+    return `<div class="fs-q ${ph}">
+      <div class="fs-qhead"><div><div class="fs-phase ${ph}">${phaseLabel(st)}</div><div class="dim small">${esc(R.name)} &middot; Number ${q.num}${q.subject ? ' &middot; ' + esc(q.subject) : ''}${opts.priv && q.source ? ' &middot; ' + (q.source === 'generated' ? 'generated' : 'own') + ' question' : ''}</div><div class="small" style="margin-top:4px">${whoLine(c, R)}</div></div>${clock}</div>
+      ${ph === 'open' ? `<div class="fs-bar"><div data-bar="${st.run.endsAt}" data-total="${R.seconds}" style="width:100%"></div></div>` : ''}
+      <div class="fs-qtext">${esc(q.text)}</div>
+      <div class="fs-opts">${q.options.map(opt).join('')}</div>
+      ${note ? `<div class="fs-note">${note}</div>` : ''}
+      ${q.explanation && ph === 'reveal' ? `<div class="fs-expl">${esc(q.explanation)}</div>` : ''}
+      <div class="dim small" style="margin-top:10px">${st.answeredCount} of ${st.eligibleCount} locked in${opts.priv && ph !== 'reveal' ? ' &middot; correct answer: <b>' + letter(q.answer) + '</b> (only admins and judges see this)' : ''}</div>
+    </div>`;
+  }
+
+  /* ---------- self-paced rounds (Speed, Final stage) ---------- */
+  function selfMine(st) {
+    const s = st.me.self, R = st.round;
+    if (s.done || !s.q) return `<div class="fs-intro"><div class="fs-phase reveal">Finished</div><h2>Well done!</h2><p class="muted">You have answered all your questions in the ${esc(R.name)}. ${R.key === 'final' ? 'The judges will end the quiz when all 4 finalists have finished, then reveal the places.' : 'Wait for the others and the results.'}</p></div>`;
+    const clock = R.key === 'speed' ? `<div class="fs-clock" data-ends="${s.endsAt}" data-total="${R.total}" data-mmss="1">${mmss(Math.max(0, Math.ceil((s.endsAt - st.serverNow) / 1000)))}</div>`
+      : `<div class="fs-clock" data-ends="${s.qEndsAt}" data-total="${R.seconds}">${Math.max(0, Math.ceil((s.qEndsAt - st.serverNow) / 1000))}</div>`;
+    const bar = R.key === 'speed' ? `<div class="fs-bar"><div data-bar="${s.endsAt}" data-total="${R.total}" style="width:100%"></div></div>` : `<div class="fs-bar"><div data-bar="${s.qEndsAt}" data-total="${R.seconds}" style="width:100%"></div></div>`;
+    return `<div class="fs-q open fs-selfq">
+      <div class="fs-qhead"><div><div class="fs-phase open">${R.key === 'speed' ? 'Speed round' : 'Final stage'}</div><div class="dim small">Question ${s.q.n} of ${s.count}${s.q.subject ? ' &middot; ' + esc(s.q.subject) : ''}${R.key === 'speed' && s.skips ? ` &middot; skipped ${s.skips}` : ''}</div></div>${clock}</div>
+      ${bar}
+      <div class="fs-dotsline">${Array.from({ length: s.count }, (_, i) => `<i class="${i < s.i ? 'done' : i === s.i ? 'cur' : ''}"></i>`).join('')}</div>
+      <div class="fs-qtext">${esc(s.q.text)}</div>
+      <div class="fs-opts">${s.q.options.map((o, i) => `<button class="fs-opt" data-sopt="${i}" data-q="${s.q.id}"><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`).join('')}</div>
+      ${s.canSkip ? `<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" data-skip="${s.q.id}">Skip this question &rarr;</button></div>` : ''}
+      <div class="dim small" style="margin-top:10px">${R.key === 'speed' ? 'Tap an answer to move straight to the next question. Skipped questions do not come back.' : `${R.seconds} seconds per question. If time runs out, the next question appears.`}</div>
+    </div>`;
+  }
+  function selfBoard(st, opts) {
+    const R = st.round, ph = st.run.phase, rows = st.players.filter(p => p.playing);
+    const clock = ph === 'running' && R.key === 'speed' ? `<div class="fs-clock" data-ends="${st.run.endsAt}" data-total="${R.total}" data-mmss="1">${mmss(Math.max(0, Math.ceil((st.run.endsAt - st.serverNow) / 1000)))}</div>` : `<div class="fs-clock idle">${ph === 'running' ? 'Live' : 'Done'}</div>`;
+    const showRes = R.key === 'speed' && (ph === 'reveal' || R.status === 'done');
+    const sorted = showRes ? rows.slice().sort((a, b) => (b.roundPts || 0) - (a.roundPts || 0)) : rows;
+    return `<div class="fs-q">
+      <div class="fs-qhead"><div><div class="fs-phase ${ph === 'running' ? 'open' : 'reveal'}">${phaseLabel(st)}</div><div class="dim small">${esc(R.name)} &middot; ${R.count} questions${R.key === 'speed' ? ` in ${mmss(R.total)}` : ` &middot; ${R.seconds}s each`}</div></div>${clock}</div>
+      <div class="fs-progress">${sorted.map(p => {
+        const pr = p.progress || { i: 0, count: R.count, done: false };
+        const pct = Math.round(((pr.done ? pr.count : pr.i) / pr.count) * 100);
+        return `<div class="fs-prow ${p.hall} ${p.me ? 'me' : ''}"><div class="spread"><span><b>${esc(p.name)}</b> <span class="dim small">${HALL_SHORT[p.hall]}</span></span>
+          <span class="small">${showRes ? `<b class="gold">${p.roundCorrect} right</b>${opts.priv ? '' : ''}` : pr.done ? '<b>Finished</b>' : `Question ${pr.i + 1} of ${pr.count}`}${opts.priv && !showRes && p.roundCorrect !== undefined ? ` &middot; <b>${p.roundCorrect}</b> right` : ''}${R.key === 'speed' && pr.skips ? ` &middot; ${pr.skips} skipped` : ''}</span></div>
+          <div class="fs-pbar"><div style="width:${pct}%"></div></div></div>`;
+      }).join('')}</div>
+      ${ph === 'locked' && R.key === 'final' ? endQuizLine(st) : ''}
+      ${ph === 'locked' && R.key === 'speed' ? '<p class="dim small center" style="margin-top:12px">Time is up. The quizmaster will reveal the results.</p>' : ''}
+      ${R.key === 'final' && ph === 'running' ? '<p class="dim small center" style="margin-top:12px">Scores stay secret. When all 4 have finished, the judges end the quiz and reveal the places from 5th to 1st.</p>' : ''}
+    </div>`;
+  }
+  function endQuizLine(st) {
+    const e = st.endQuiz || { approvals: 0, by: [] };
+    return `<div class="fs-approve"><b>All finalists have finished.</b><div class="small muted" style="margin-top:4px">The judges press <b>End quiz</b>: ${e.approvals} of ${st.approvalsNeeded} so far${e.by.length ? ' (' + e.by.map(esc).join(', ') + ')' : ''}.</div><div class="fs-dots">${Array.from({ length: st.judgesNeeded }, (_, i) => `<i class="${i < e.approvals ? 'on' : ''}"></i>`).join('')}</div></div>`;
+  }
+
+  /* ---------- knockout ---------- */
+  function knockoutView(st) {
+    const k = st.knockout, ph = st.run.phase, R = st.round;
+    if (ph === 'intro' || !k || !k.revealed) return `<div class="fs-intro fs-ko-wait"><div class="fs-phase intro">Knockout</div><h2>Adding up the scores&hellip;</h2>
+      <p class="muted">The top ${st.keepPerHall} finalists from each hall go through to the final stage. Only the names will be shown.</p><div class="fs-ko-pulse"><i></i><i></i><i></i></div></div>`;
+    const col = h => `<div class="fs-ko-col ${h}"><div class="fs-ko-h"><img src="${HALL_LOGO[h]}" alt=""><b>${h} Hall</b></div>
+      ${k.advance.filter(p => p.hall === h).map((p, i) => `<div class="fs-ko-card ${p.me ? 'me' : ''}" style="animation-delay:${0.6 + i * 0.9 + (h === 'Mozambique' ? 0.45 : 0)}s"><span class="av">${esc(initials(p.name))}</span><span>${esc(p.name)}${p.me ? ' <span class="chip ok">You</span>' : ''}</span>${p.individual !== undefined ? `<span class="dim small" style="margin-left:auto">${num(p.individual)} pts</span>` : ''}</div>`).join('')}</div>`;
+    return `<div class="fs-intro"><div class="fs-phase reveal">Through to the final stage</div><h2>The final four</h2>
+      <div class="fs-ko">${col('Angola')}${col('Mozambique')}</div>
+      ${k.out.length ? `<div class="fs-ko-out"><span class="dim small">Knocked out:</span> ${k.out.map(p => `<span class="${p.me ? 'gold' : ''}">${esc(p.name)}${p.individual !== undefined ? ` <span class="dim">(${num(p.individual)})</span>` : ''}</span>`).join(' &middot; ')}</div>` : ''}
+      ${ph === 'summary' ? approvalLine(st.rounds[st.run.r].approvals, st, st.rounds[st.run.r].approvedBy) : ''}</div>`;
+  }
+
+  /* ---------- intros, summaries ---------- */
+  function roundIntro(st) {
+    const R = st.round;
+    const facts = R.kind === 'board' ? [`<b>${R.board}</b> numbers on the board`, `<b>${st.rounds[R.index].turns}</b> turns`, `<b>${R.seconds}s</b> per question`, `${pts(R.points)} per correct answer`]
+      : R.key === 'speed' ? [`<b>${R.count}</b> questions`, `<b>${mmss(R.total)}</b> in total`, 'Skipping allowed', `${pts(R.points)} per correct answer`]
+      : [`<b>${R.count}</b> questions each`, `<b>${R.seconds}s</b> per question`, 'No skipping', 'Scores stay secret until the reveal'];
+    return `<div class="fs-intro">
+      <div class="fs-phase intro">Round ${R.index + 1} of ${st.rounds.length}</div>
+      <h2>${esc(R.name)}</h2>
+      <p class="muted" style="max-width:640px;margin:0 auto">${esc(R.desc)}</p>
+      <div class="fs-facts">${facts.map(f => `<span>${f}</span>`).join('')}</div>
+      ${R.key === 'final' && st.knockout ? `<div class="fs-facts" style="margin-top:14px">${st.knockout.advance.map(p => `<span><b>${esc(p.name)}</b> ${HALL_SHORT[p.hall]}</span>`).join('')}</div>` : ''}
+      <p class="dim small" style="margin-top:14px">${R.kind === 'board' ? 'The quizmaster will call the first turn shortly.' : 'The quizmaster will start the round for everyone at the same moment.'}</p>
+    </div>`;
+  }
+  function approvalLine(n, st, names) {
+    return `<div class="fs-approve"><b>${n} of ${st.approvalsNeeded}</b> judge approvals needed${names && names.length ? ` &middot; approved by ${names.map(esc).join(', ')}` : ''}<div class="fs-dots">${Array.from({ length: st.judgesNeeded }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div></div>`;
+  }
+  function summary(st) {
+    const R = st.round, rr = st.rounds[R.index], i = R.index;
+    if (R.key === 'knockout') return knockoutView(st);
+    return `<div class="fs-intro">
+      <div class="fs-phase summary">Round ${i + 1} complete</div><h2>${esc(R.name)}</h2>
+      ${st.halls ? `<div class="fs-facts">${st.halls.map(h => `<span>${h.hall}: <b>${num(h.rounds[i] || 0)}</b> this round</span>`).join('')}</div>` : ''}
+      ${approvalLine(rr.approvals, st, rr.approvedBy)}
+      <p class="dim small">The next round starts when at least ${st.approvalsNeeded} of the ${st.judgesNeeded} judges approve this round.</p></div>`;
+  }
+  function breakdown(st) {
+    if (!st.rounds || !st.halls) return '';
+    const rows = st.rounds.map((r, i) => ({ r, i })).filter(x => ['normal', 'team', 'speed'].includes(x.r.key));
+    return `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Round</th>${st.halls.map(h => `<th>${h.hall}</th>`).join('')}<th>Judges</th></tr></thead><tbody>
+      ${rows.map(({ r, i }) => `<tr><td>${i + 1}. ${esc(r.name)}</td>${st.halls.map(h => `<td>${r.status === 'pending' ? '<span class="dim">-</span>' : `<b>${num((h.rounds || [])[i] || 0)}</b>`}</td>`).join('')}<td class="small">${r.status === 'done' ? `${r.approvals}/${st.approvalsNeeded}` : '-'}</td></tr>`).join('')}
+      <tr><td><b>Total</b></td>${st.halls.map(h => `<td><b class="gold">${num(h.total)}</b></td>`).join('')}<td></td></tr></tbody></table></div>`;
+  }
+  function adjustments(st) {
+    if (!st.adjustments || !st.adjustments.length) return '';
+    return `<div class="card tight" style="margin-top:14px"><b>Judges' point adjustments</b>${st.adjustments.slice().reverse().map(a => `<div class="fs-adj"><b class="${a.sign > 0 ? 'plus' : 'minus'}">${a.points === undefined ? (a.sign > 0 ? 'Added' : 'Removed') : (a.points > 0 ? '+' : '') + num(a.points)}</b> ${esc(a.name)} <span class="dim small">&middot; ${esc(a.roundName)} &middot; ${esc(a.by)}</span><div class="small muted">${esc(a.reason)}</div></div>`).join('')}</div>`;
+  }
+  function setupView(st) {
+    const team = h => `<div class="final-team ${h}"><div class="spread"><b>${h} Hall</b><img src="${HALL_LOGO[h]}" alt=""></div>
+      ${st.finalists && st.finalists[h] ? st.finalists[h].map(p => `<div class="final-person ${p.me ? 'me' : ''}"><span class="av">${esc(initials(p.name))}</span>${esc(p.name)}${p.me ? ' <span class="chip ok">You</span>' : ''}</div>`).join('') : '<p class="dim small" style="margin:6px 0 0">Finalists not announced yet.</p>'}</div>`;
+    const sub = r => r.kind === 'board' ? `board of ${r.board} &middot; ${r.key === 'normal' ? r.turns + ' turns each' : r.turns + ' turns per hall'} &middot; ${r.seconds}s each` : r.key === 'speed' ? `${r.count} questions in ${mmss(r.total)}` : r.key === 'final' ? `${r.count} questions &middot; ${r.seconds}s each` : `top ${r.keep} per hall go through`;
+    return `<div class="fs-plan"><h3 style="margin:0 0 10px">How the Final works</h3>${st.plan.map((r, i) => `<div class="fs-plan-row"><span class="n">${i + 1}</span><div><b>${esc(r.name)}</b> <span class="dim small">&middot; ${sub(r)}</span><div class="small muted">${esc(r.desc)}</div></div></div>`).join('')}
+      <div class="small muted" style="margin-top:8px">${st.judgesNeeded} judges watch everything live. Each round needs at least ${st.approvalsNeeded} judge approvals before the next one starts.</div></div>
+      <div class="grid g2 final-teams" style="margin-top:14px">${team('Angola')}${team('Mozambique')}</div>`;
+  }
+
+  /* ---------- the reveal (5th to 1st) ---------- */
+  function ceremonyView(st, opts) {
+    const c = st.ceremony, ended = st.status === 'ended';
+    const tiles = c.places.slice().reverse().map(p => {
+      if (p.hidden) return `<div class="fs-place hidden p${p.place}"><span class="pl">${PLACE[p.place - 1]}</span><span class="q">?</span></div>`;
+      return `<div class="fs-place ${p.hall} p${p.place} ${p.me ? 'me' : ''}"><span class="pl">${PLACE[p.place - 1]}</span><img src="${HALL_LOGO[p.hall]}" alt="">
+        <div style="min-width:0;flex:1"><b class="nm">${esc(p.name)}</b><div class="small">${esc(p.hall)} Hall${p.me ? ' &middot; <b>You</b>' : ''}</div></div>
+        <div class="sc">${p.stage === 'final' ? `<b>${p.correct}</b><span>of ${p.of}</span>` : `<b>${num(p.score)}</b><span>points</span>`}</div></div>`;
+    }).join('');
+    const next = c.revealed < c.total ? c.total - c.revealed : null;
+    const champ = ended && c.places[0] && !c.places[0].hidden ? c.places[0] : null;
+    return `<div class="fs-intro fs-cer">
+      <div class="fs-phase ${ended ? 'reveal' : 'intro'}">${ended ? 'Final results' : 'The reveal'}</div>
+      <h2>${ended && champ ? `${esc(champ.name)} wins it for ${esc(champ.hall)} Hall!` : 'From 5th place to the champion'}</h2>
+      ${champ ? `<div class="final-champ ${champ.hall}">${esc(champ.hall)} Hall wins the ${esc(st.title)}!</div>` : `<p class="muted">${next ? `Next: <b>${PLACE[next - 1]} place</b>. The judges reveal each place in turn.` : ''}</p>`}
+      <div class="fs-places">${tiles}</div>
+      <p class="dim small" style="margin-top:10px">1st to 4th: the final stage (correct answers out of ${c.places.find(p => p.stage === 'final' && !p.hidden) ? c.places.find(p => p.stage === 'final' && !p.hidden).of : 10}). 5th: the best finalist knocked out, by points.${st.announcedAt ? ' &middot; ' + esc(fmtDate(st.announcedAt)) : ''}</p>
+      <div class="row" style="justify-content:center;margin-top:8px"><button class="btn ghost sm" data-sound>${Sound.on() ? 'Sound: on' : 'Sound: off'}</button></div>
+    </div>`;
+  }
+  // Sound effects are made in the browser (no files): a drumroll, a hit, and a fanfare for the champion
+  const Sound = (() => {
+    let ctx = null;
+    const on = () => localStorage.getItem('amz_sound') !== '0';
+    const unlock = () => { try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch {} };
+    document.addEventListener('pointerdown', unlock, { passive: true });
+    document.addEventListener('keydown', unlock);
+    const noise = (t, dur, vol) => {
+      const n = ctx.sampleRate * dur, buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+      const s = ctx.createBufferSource(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+      f.type = 'bandpass'; f.frequency.value = 900; s.buffer = buf; g.gain.value = vol;
+      s.connect(f); f.connect(g); g.connect(ctx.destination); s.start(t);
+    };
+    const tone = (t, freq, dur, vol, type = 'triangle') => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type; o.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + dur);
+    };
+    function roll(sec) {
+      if (!on() || !ctx || ctx.state !== 'running' || sec <= 0) return;
+      const t0 = ctx.currentTime;
+      for (let x = 0; x < sec; ) { const gap = 0.11 - 0.07 * (x / sec); noise(t0 + x, 0.09, 0.25 + 0.35 * (x / sec)); x += gap; }
+    }
+    function hit(big) {
+      if (!on() || !ctx || ctx.state !== 'running') return;
+      const t = ctx.currentTime;
+      noise(t, 1.2, 0.8); tone(t, 65, 0.6, 0.6, 'sine');
+      const chord = big ? [523.25, 659.25, 783.99, 1046.5] : [392, 493.88, 587.33];
+      chord.forEach((f, i) => tone(t + 0.05 + i * (big ? 0.12 : 0.04), f, big ? 2.4 : 1.2, 0.12));
+      if (big) [783.99, 1046.5, 1318.5].forEach((f, i) => tone(t + 0.9 + i * 0.18, f, 1.6, 0.1));
+    }
+    return { on, set: v => { localStorage.setItem('amz_sound', v ? '1' : '0'); if (v) unlock(); }, roll, hit, unlock };
+  })();
+  let lastFx = null;
+  function revealFx(st) {
+    const c = st.ceremony; if (!c || !c.revealed || !c.revealAt) return;
+    const key = c.revealAt + ':' + c.revealed;
+    if (lastFx === key) return;
+    lastFx = key;
+    const elapsed = serverNow() - c.revealAt;
+    const place = c.total - c.revealed + 1, p = c.places.find(x => x.place === place);
+    if (!p || p.hidden || elapsed > 25000) return;
+    const pool = (st.knockout ? (p.stage === 'final' ? st.knockout.advance : st.knockout.out) : []).map(x => x.name);
+    playReveal(p, c, elapsed, pool.length ? pool : [p.name], st.title);
+  }
+  function playReveal(p, c, elapsed, pool, title) {
+    document.querySelectorAll('.fx-ov').forEach(x => x.remove());
+    const first = p.place === 1, D = first ? 9000 : p.place === 2 ? 6500 : 4800, HOLD = first ? 16000 : 6500;
+    const ov = document.createElement('div');
+    ov.className = `fx-ov ${p.hall} ${first ? 'champ' : ''}`;
+    const intro = first ? `And the champion of the ${esc(title)} is&hellip;` : `In ${PLACE[p.place - 1]} place&hellip;`;
+    ov.innerHTML = `<div class="fx-beams"><i></i><i></i><i></i></div>
+      <div class="fx-suspense"><div class="fx-intro">${intro}</div><div class="fx-roulette">&nbsp;</div><div class="fx-count"></div></div>
+      <div class="fx-card"><div class="fx-place">${PLACE[p.place - 1]}${first ? ' &middot; CHAMPION' : ''}</div>
+        <img src="${HALL_LOGO[p.hall]}" alt=""><div class="fx-name">${esc(p.name)}</div><div class="fx-hall">${esc(p.hall)} Hall</div>
+        <div class="fx-score">${p.stage === 'final' ? `<b data-count="${p.correct}">0</b> of ${p.of} correct in the final stage` : `<b data-count="${p.score}">0</b> points (best of the knocked-out finalists)`}</div>
+        ${first ? `<div class="fx-win">${esc(p.hall)} Hall wins the Final!</div>` : ''}
+        <button class="btn ghost sm fx-close">Close</button></div>`;
+    document.body.appendChild(ov);
+    ov.querySelector('.fx-close').onclick = () => ov.remove();
+    const rou = ov.querySelector('.fx-roulette'), cnt = ov.querySelector('.fx-count');
+    let stopped = false;
+    const finish = () => {
+      if (stopped) return; stopped = true;
+      ov.classList.add('show');
+      Sound.hit(first);
+      const b = ov.querySelector('[data-count]'), target = +b.dataset.count, t0 = performance.now();
+      const step = now => { const k = Math.min(1, (now - t0) / 1200); b.textContent = Number.isInteger(target) ? Math.round(target * k) : (Math.round(target * k * 10) / 10).toString(); if (k < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+      if (first && window.Certificates && Certificates.celebrate) { Certificates.celebrate(); setTimeout(() => Certificates.celebrate(), 1600); }
+      setTimeout(() => { ov.classList.add('out'); setTimeout(() => ov.remove(), 900); }, HOLD);
+    };
+    if (elapsed >= D) { finish(); return; }
+    Sound.roll((D - elapsed) / 1000);
+    const start = performance.now() - elapsed;
+    const spin = () => {
+      if (stopped || !ov.isConnected) return;
+      const t = performance.now() - start, left = D - t;
+      if (left <= 0) { rou.textContent = p.name; return finish(); }
+      cnt.textContent = Math.ceil(left / 1000);
+      // slows down as the moment approaches; never shows the real name before the end
+      const others = pool.filter(n => n !== p.name);
+      rou.textContent = others.length ? others[Math.floor(Math.random() * others.length)] : '. . .';
+      rou.classList.toggle('alt');
+      setTimeout(spin, 70 + Math.pow(t / D, 3) * 420);
+    };
+    spin();
+  }
+
+  // The full stage. opts: { priv, onAnswer, big, compact }
+  function html(st, opts = {}) {
+    if (st.status === 'setup') return setupView(st);
+    const ph = st.run ? st.run.phase : null, R = st.round;
+    let main;
+    if (st.ceremony) main = ceremonyView(st, opts);
+    else if (ph === 'summary') main = summary(st);
+    else if (R && R.key === 'knockout') main = knockoutView(st);
+    else if (ph === 'intro') main = roundIntro(st);
+    else if (R && R.kind === 'board') main = st.question ? questionPanel(st, opts) + '<div style="height:16px"></div>' + boardView(st, opts, true) : boardView(st, opts);
+    else if (R && R.kind === 'self') main = opts.onAnswer && st.me && st.me.self && ph === 'running' ? selfMine(st) : selfBoard(st, opts);
+    else main = '<div class="fs-intro"><p class="muted">Waiting for the quizmaster.</p></div>';
+    if (R && R.key === 'final' && ph === 'locked' && !(opts.onAnswer && st.me && st.me.self && !st.me.self.done)) main = selfBoard(st, opts);
+    // A finalist answering in a self-paced round gets a focused screen (no scoreboard to distract)
+    if (opts.onAnswer && st.me && st.me.self && !st.me.self.done && ph === 'running') return `${roundStrip(st)}<div class="fs-stage card">${main}</div>`;
+    if (opts.compact) return `${roundStrip(st)}${hallBoard(st)}<div class="fs-main-only">${main}</div>`;
+    return `${roundStrip(st)}<div class="fs-grid ${opts.big ? 'big' : ''}">
+      <div class="fs-stage card">${main}</div>
+      <div class="fs-side">${hallBoard(st, opts.big)}<div class="card tight" style="margin-top:12px"><b>Finalists</b>${playerList(st, opts)}</div></div></div>
+      ${st.status === 'ended' || ph === 'summary' ? `<div class="card" style="margin-top:14px"><b>Round by round (hall points)</b>${breakdown(st)}</div>` : ''}
+      ${opts.big ? '' : adjustments(st)}`;
+  }
+  // Redraw key for a finalist in a self-paced round: only their own question matters
+  function focusKey(st) {
+    if (st.me && st.me.self && !st.me.self.done && st.run && st.run.phase === 'running') return JSON.stringify(['focus', st.me.self, st.run.r]);
+    return null;
+  }
+
+  /* Clock: one ticker updates every countdown on the page using the server's time */
+  function tick() {
+    const now = serverNow();
+    document.querySelectorAll('.fs-clock[data-ends]').forEach(el => {
+      const left = Math.max(0, Math.ceil((+el.dataset.ends - now) / 1000));
+      el.textContent = el.dataset.mmss ? mmss(left) : left; el.classList.toggle('warn', left <= 5);
+    });
+    document.querySelectorAll('[data-bar]').forEach(el => { el.style.width = Math.max(0, Math.min(100, ((+el.dataset.bar - now) / (+el.dataset.total * 1000)) * 100)) + '%'; });
+  }
+  setInterval(tick, 200);
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-sound]'); if (!b) return;
+    Sound.set(!Sound.on()); b.textContent = Sound.on() ? 'Sound: on' : 'Sound: off';
+  });
+
+  /* Poll a state URL and redraw only when something changed.
+     cfg: { el, fetch: () => Promise<state>, interval, render(st) => html, key(st), after(st, changed), onError(e) } */
+  function mount(cfg) {
+    let stopped = false, last = '', timer = null, busy = false, lastState = null, gen = 0;
+    const run = async () => {
+      if (stopped || busy) return;
+      const g = gen;
+      if (!cfg.el.isConnected) return stop();
+      busy = true;
+      try {
+        const st = await cfg.fetch();
+        if (stopped || !cfg.el.isConnected || g !== gen) return;
+        offset = st.serverNow - Date.now();
+        const { serverNow: _s, ...rest } = st, key = (cfg.key && cfg.key(st)) || JSON.stringify(rest);
+        lastState = st;
+        const changed = key !== last;
+        if (changed) { last = key; cfg.el.innerHTML = cfg.render(st); tick(); }
+        revealFx(st);
+        cfg.after && cfg.after(st, changed);
+      } catch (e) { cfg.onError && cfg.onError(e); }
+      finally { if (g === gen) { busy = false; if (!stopped) timer = setTimeout(run, cfg.interval || 1500); } }
+    };
+    const stop = () => { stopped = true; clearTimeout(timer); };
+    run();
+    return { stop, refresh: () => { last = ''; gen++; clearTimeout(timer); busy = false; run(); }, state: () => lastState };
+  }
+  window.FinalStage = { html, hallBoard, breakdown, adjustments, playerList, mount, focusKey, PHASE_LABEL, phaseLabel, num, mmss, PLACE, Sound };
+})();

@@ -16,6 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const compression = require('compression');
 const { createStore } = require('./storage');
+const { mountFinal, blankFinal, migrateFinal } = require('./final');
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -96,6 +97,7 @@ function migrate(d) {
   if (!Array.isArray(d.certs.awardWithheld)) { d.certs.awardWithheld = []; changed = true; }
   if (!d.certs.participation) { d.certs.participation = {}; changed = true; }
   if (!Array.isArray(d.certTemplates)) { d.certTemplates = []; changed = true; } // v2.0 uploaded certificate designs
+  if (migrateFinal(d)) changed = true;     // v2.3 the multi-round Grand Final (+ db.judges)
   if (!Array.isArray(d.bank)) { d.bank = []; changed = true; }                // question bank
   if (!Array.isArray(d.removed)) { d.removed = []; changed = true; }          // deleted occupants (blocked from signing up again)
   if (!d.dismissed || typeof d.dismissed !== 'object') { d.dismissed = {}; changed = true; } // dismissed suggestions per hall
@@ -130,6 +132,9 @@ function auth(role) {
     if (role === 'admin') {
       req.admin = db.admins.find(a => a.id === data.id);
       if (!req.admin) return res.status(401).json({ error: 'Admin account not found.' });
+    } else if (role === 'judge') {
+      req.judge = (db.judges || []).find(j => j.id === data.id);
+      if (!req.judge) return res.status(401).json({ error: 'This judge account has been removed.', code: 'ACCOUNT_REMOVED' });
     } else {
       req.occupant = db.occupants.find(o => o.id === data.id);
       if (!req.occupant) return res.status(401).json({ error: 'This account has been removed by the hall admin.', code: 'ACCOUNT_REMOVED' });
@@ -492,7 +497,7 @@ app.post('/api/admin/restore', express.json({ limit: '60mb' }), (req, res, next)
   if (!d || !['admins', 'occupants', 'quizzes', 'attempts'].every(k => Array.isArray(d[k])) || !d.admins.length)
     return res.status(400).json({ error: 'This is not a valid AngloMoz backup file.' });
   if (!d.admins.every(a => a && a.id && a.username && a.salt && a.hash)) return res.status(400).json({ error: 'The backup file is damaged (admin accounts are incomplete).' });
-  const restored = { secret: db.secret, admins: d.admins, occupants: d.occupants, quizzes: d.quizzes, attempts: d.attempts, removed: d.removed || [], dismissed: d.dismissed || {}, dictionary: d.dictionary || [], bank: Array.isArray(d.bank) ? d.bank : [], certs: d.certs, certTemplates: Array.isArray(d.certTemplates) ? d.certTemplates : [] };
+  const restored = { secret: db.secret, admins: d.admins, occupants: d.occupants, quizzes: d.quizzes, attempts: d.attempts, removed: d.removed || [], dismissed: d.dismissed || {}, dictionary: d.dictionary || [], bank: Array.isArray(d.bank) ? d.bank : [], certs: d.certs, certTemplates: Array.isArray(d.certTemplates) ? d.certTemplates : [], final: d.final && typeof d.final === 'object' ? d.final : undefined, judges: Array.isArray(d.judges) ? d.judges : [] };
   migrate(restored);
   db = restored;
   saveDb();
@@ -511,7 +516,7 @@ app.use((req, res, next) => {
   });
   next();
 });
-app.use((req, res, next) => { if (req.path.startsWith('/api/')) sweepExpired(); next(); });
+app.use((req, res, next) => { if (req.path.startsWith('/api/')) { sweepExpired(); sweepFinal(); } next(); });
 
 /* Public */
 app.get('/api/public/overview', (req, res) => {
@@ -950,6 +955,8 @@ app.delete('/api/admin/occupants/:id', auth('admin'), (req, res) => {
   const o = findOccupantForAdmin(req, res); if (!o) return;
   db.occupants = db.occupants.filter(x => x.id !== o.id);
   db.attempts = db.attempts.filter(a => a.occupantId !== o.id);
+  const fn = db.final && db.final.nominees[o.hall]; // v2.2: a deleted occupant can't stay a finalist
+  if (fn && fn.ids.includes(o.id) && db.final.status === 'setup') { fn.ids = fn.ids.filter(id => id !== o.id); delete db.final.ready[o.hall]; }
   // Remember the matric number so the same person can't just sign up again
   if (!isRemoved(o.matricNo)) db.removed.push({ matricNo: o.matricNo, fullName: o.fullName, hall: o.hall, removedAt: new Date().toISOString(), removedBy: req.admin.username });
   saveDb();
@@ -1109,17 +1116,17 @@ app.post('/api/admin/dictionary', auth('admin'), (req, res) => {
 
 /* ======================= v1.5: badges, profile, certificates ======================= */
 const BADGES = [
-  { id: 'first', icon: '🎯', name: 'First Steps', desc: 'Complete your first quiz' },
-  { id: 'sharp', icon: '🧠', name: 'Sharp Mind', desc: 'Score 80% or more in a quiz' },
-  { id: 'perfect', icon: '💯', name: 'Perfect Score', desc: 'Score 100% in a quiz' },
-  { id: 'speed', icon: '⚡', name: 'Speedster', desc: 'Score 80%+ using less than half the time' },
-  { id: 'fire', icon: '🔥', name: 'On Fire', desc: 'Score 70%+ in 3 quizzes in a row' },
-  { id: 'podium', icon: '🏆', name: 'Podium Finish', desc: 'Finish in the top 3 of a quiz (after it closes)' },
-  { id: 'champion', icon: '🥇', name: 'Champion', desc: 'Finish 1st in a quiz (after it closes)' },
-  { id: 'regular', icon: '📚', name: 'Regular', desc: 'Take 5 quizzes' },
-  { id: 'veteran', icon: '🎓', name: 'Veteran', desc: 'Take 10 quizzes' },
-  { id: 'fair', icon: '🛡️', name: 'Fair Play', desc: 'Finish 5 quizzes without leaving the quiz page' },
-  { id: 'hero', icon: '👑', name: 'Hall Hero', desc: "Be #1 in your hall's overall ranking" },
+  { id: 'first', icon: '1st', name: 'First Steps', desc: 'Complete your first quiz' },
+  { id: 'sharp', icon: '80%', name: 'Sharp Mind', desc: 'Score 80% or more in a quiz' },
+  { id: 'perfect', icon: '100', name: 'Perfect Score', desc: 'Score 100% in a quiz' },
+  { id: 'speed', icon: 'FAST', name: 'Speedster', desc: 'Score 80%+ using less than half the time' },
+  { id: 'fire', icon: '3x', name: 'On Fire', desc: 'Score 70%+ in 3 quizzes in a row' },
+  { id: 'podium', icon: 'TOP3', name: 'Podium Finish', desc: 'Finish in the top 3 of a quiz (after it closes)' },
+  { id: 'champion', icon: '#1', name: 'Champion', desc: 'Finish 1st in a quiz (after it closes)' },
+  { id: 'regular', icon: '5Q', name: 'Regular', desc: 'Take 5 quizzes' },
+  { id: 'veteran', icon: '10Q', name: 'Veteran', desc: 'Take 10 quizzes' },
+  { id: 'fair', icon: 'FAIR', name: 'Fair Play', desc: 'Finish 5 quizzes without leaving the quiz page' },
+  { id: 'hero', icon: 'HERO', name: 'Hall Hero', desc: "Be #1 in your hall's overall ranking" },
 ];
 const lbCached = (q, ctx) => (ctx.lb[q.id] || (ctx.lb[q.id] = leaderboardFor(q)));
 function myAttempts(o, exclude) {
@@ -1659,6 +1666,10 @@ app.get('/api/public/cert-template/:slot', (req, res) => {
   res.type(m[1]).send(Buffer.from(m[2], 'base64'));
 });
 
+/* ===================== v2.3 THE GRAND FINAL (see final.js) ===================== */
+const FINAL = mountFinal({ app, getDb: () => db, saveDb, auth, superOnly, clean, uid, shuffle, hashPassword, verifyPassword, signToken, HALLS, occMap, hallRanking, bankVisible, attemptQuestionIds });
+function sweepFinal() { FINAL.sweep(); }
+
 /* ============================ v1.5.1: "What's new" tour ============================ */
 app.post('/api/occupant/tour-seen', auth('occupant'), (req, res) => {
   req.occupant.tourSeen = clean(req.body?.version, 20); saveDb(); res.json({ ok: true });
@@ -1673,11 +1684,13 @@ app.post('/api/admin/tour-seen', auth('admin'), (req, res) => {
 const BUILD = Date.now().toString(36);
 function sendIndex(req, res) {
   const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
-    .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`);
+    .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD}"`)
+    // Optional banner (used only for the practice copy): SITE_BANNER="PRACTICE SITE ..." node server.js
+    .replace('<body>', process.env.SITE_BANNER ? `<body><div style="position:relative;z-index:50;background:#FCD116;color:#111;font:700 14px/1.3 system-ui,sans-serif;text-align:center;padding:8px 12px">${String(process.env.SITE_BANNER).replace(/[<>&"]/g, '')}</div>` : '<body>');
   res.set('Cache-Control', 'no-store');
   res.type('html').send(html);
 }
-app.get(['/', '/index.html', '/occupant', '/occupant/*', '/admin', '/admin/*', '/occupant.html', '/admin.html'], sendIndex);
+app.get(['/', '/index.html', '/occupant', '/occupant/*', '/admin', '/admin/*', '/occupant.html', '/admin.html', '/judge', '/final'], sendIndex);
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, file) => {
     const versioned = /[?&]v=/.test(res.req.originalUrl);

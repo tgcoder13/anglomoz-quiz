@@ -1,0 +1,113 @@
+# Builds ../final-questions.js. Nigeria-focused suggestions (well-known facts + 2024-2026 current affairs).
+import json, os
+Q = {
+"Art": [
+ ("In February 2026, which Nigerian music legend became the first African artist to receive the Grammy Lifetime Achievement Award?", ["Sunny Ade","Fela Anikulapo-Kuti","Osita Osadebe","Ebenezer Obey"], 1, "Fela Kuti, the creator of Afrobeat, was honoured at the Recording Academy's Special Merit Awards on 31 January 2026; his children accepted the award."),
+ ("Which Nigerian singer won the 2025 Grammy for Best African Music Performance with the song \"Love Me JeJe\"?", ["Ayra Starr","Yemi Alade","Tems","Simi"], 2, "Tems won the category at the 67th Grammy Awards in February 2025."),
+ ("At the 2026 Grammys, the Best African Music Performance award went to South Africa's Tyla. Which of these Nigerian stars was NOT among the nominees she beat?", ["Burna Boy","Davido","Ayra Starr","Rema"], 3, "The Nigerian nominees were Burna Boy (\"Love\"), Davido ft. Omah Lay (\"With You\") and Ayra Starr ft. Wizkid (\"Gimme Dat\")."),
+ ("Which Nigerian-born singer, famous for \"Smooth Operator\", was inducted into the Rock & Roll Hall of Fame in 2026?", ["Sade Adu","Asa","Onyeka Onwenu","Christy Essien-Igbokwe"], 0, "Sade Adu, born in Ibadan, was inducted as a Performer in the Class of 2026, alongside Fela Kuti (Early Influence)."),
+ ("As of 2026, which Funke Akindele film is the highest-grossing Nollywood film of all time (about ₦2.76 billion)?", ["A Tribe Called Judah","Everybody Loves Jenifa","Behind the Scenes","Battle on Buka Street"], 2, "\"Behind the Scenes\" leads the all-time Nigerian box office, ahead of \"Everybody Loves Jenifa\" and \"A Tribe Called Judah\"."),
+ ("Which romantic comedy, released in May 2026 and starring Uzoamaka Power, became the highest-grossing Nollywood film of 2026 (over ₦900 million)?", ["Call of My Life","The Wedding Party","Love and New Notes","Oversabi Aunty"], 0, "\"Call of My Life\", directed by Dammy Twitch, was the first non-December Nollywood release to cross ₦600 million."),
+ ("\"Agbara Nla: The Return\" (October 2026), the highest-grossing faith-based film in Nigerian cinema history, was made by which film ministry?", ["EbonyLife Films","Mount Zion Film Productions","Inkblot Studios","Kunle Afolayan Productions"], 1, "It is Mount Zion's remake of its own 1993 classic, directed by Damilola Mike-Bamiloye."),
+ ("In 2024 Nigeria brought back which national anthem, first used at independence in 1960?", ["Arise, O Compatriots","One Nigeria","Nigeria, We Hail Thee","Nigeria, Go On"], 2, "President Tinubu signed the National Anthem Act in May 2024, restoring \"Nigeria, We Hail Thee\"."),
+ ("The words of \"Nigeria, We Hail Thee\" were written by:", ["Lillian Jean Williams","Benedict Odiase","Pa Benedict Elide","Wole Soyinka"], 0, "Lillian Jean Williams wrote the lyrics and Frances Berda composed the music; Benedict Odiase composed \"Arise, O Compatriots\"."),
+ ("Wole Soyinka became the first African to win the Nobel Prize in Literature in which year?", ["1976","1986","1991","2001"], 1, "Soyinka won the Nobel Prize in Literature in 1986."),
+ ("Chinua Achebe's novel \"Things Fall Apart\" was first published in:", ["1948","1958","1966","1975"], 1, "\"Things Fall Apart\" was published in 1958 and is the most widely read African novel."),
+ ("Chimamanda Ngozi Adichie's 2025 novel, her first in over a decade, is titled:", ["Dream Count","Americanah","Purple Hibiscus","Half of a Yellow Sun"], 0, "\"Dream Count\" was published in March 2025; \"Americanah\" (2013) was her previous novel."),
+ ("Ben Enwonwu's 1974 portrait of an Ife princess, often called \"the African Mona Lisa\", is titled:", ["Anyanwu","Tutu","Sango","Negritude"], 1, "\"Tutu\" is a portrait of Princess Adetutu Ademiluyi of Ile-Ife."),
+ ("The ancient terracotta sculptures found in central Nigeria, dating from about 1500 BC to AD 500, belong to which culture?", ["Igbo-Ukwu","Ife","Nok","Benin"], 2, "The Nok culture produced some of the oldest terracotta sculptures in sub-Saharan Africa."),
+ ("In which year were the Benin Bronzes looted from the Benin Kingdom by a British expedition?", ["1807","1861","1897","1914"], 2, "British forces looted thousands of bronzes during the punitive expedition of 1897; some have since been returned."),
+ ("The 9th-century Igbo-Ukwu bronzes were discovered in which present-day state?", ["Enugu","Anambra","Imo","Abia"], 1, "Igbo-Ukwu is a town in Anambra State."),
+ ("Adire, the famous indigo tie-dye cloth, is most associated with which city?", ["Abeokuta","Kano","Calabar","Onitsha"], 0, "Abeokuta in Ogun State is the best-known centre of adire making."),
+ ("The Osun-Osogbo Sacred Grove, a UNESCO World Heritage Site, is in which state?", ["Oyo","Ondo","Osun","Ekiti"], 2, "The grove in Osogbo, Osun State, was listed by UNESCO in 2005."),
+ ("Burna Boy won his first Grammy, Best Global Music Album, in 2021 for which album?", ["African Giant","Twice as Tall","Love, Damini","I Told Them..."], 1, "\"Twice as Tall\" won at the 63rd Grammy Awards in March 2021."),
+ ("The Durbar festival, with colourful horse-riding parades during the Sallah celebrations, is most associated with:", ["The Niger Delta","The northern emirates such as Kano and Katsina","The Igbo heartland","The Lagos lagoon communities"], 1, "Durbar is a centuries-old tradition of the northern emirates, held mainly at Eid."),
+],
+"Education": [
+ ("At the 2026 JAMB policy meeting, what minimum UTME score was set for admission into Nigerian universities?", ["120","140","150","180"], 2, "The minimum stayed at 150 out of 400 for universities for the 2026/2027 session."),
+ ("What minimum UTME score was set for polytechnics for the 2026/2027 session?", ["100","120","140","150"], 0, "Polytechnics and monotechnics kept a minimum of 100."),
+ ("From the 2026/2027 session, candidates for which programme no longer need to sit the UTME (but must still apply through JAMB)?", ["Medicine and Surgery","Law","Nigeria Certificate in Education (NCE)","Engineering"], 2, "NCE candidates (and ND non-technology agriculture candidates) were exempted from UTME in May 2026."),
+ ("Under the 2026 UTME exemption for NCE candidates, what is the minimum number of O'Level credit passes required?", ["Three","Four","Five","Six"], 1, "The Minister said NCE candidates with at least four credit passes no longer need to sit UTME."),
+ ("What was the highest score in the 2026 UTME?", ["360","372","375","388"], 1, "Owoeye Daniella Jesudunsin scored 372/400 and chose Medicine at UNILAG. The 2025 top score was 375."),
+ ("Who succeeded Prof. Is-haq Oloyede as Registrar of JAMB in 2026?", ["Prof. Segun Aina","Prof. Peter Okebukola","Dr Fabian Benjamin","Prof. Ishaq Akintola"], 0, "President Tinubu appointed Prof. Segun Aina, who took over on 31 July 2026 as JAMB's youngest registrar."),
+ ("The new JAMB Registrar, Prof. Segun Aina, is a Professor of Computer Engineering at which university?", ["University of Lagos","Obafemi Awolowo University, Ile-Ife","Ahmadu Bello University","University of Ibadan"], 1, "Prof. Aina is from OAU, Ile-Ife — our own university."),
+ ("Who is Nigeria's Minister of Education who chaired the 2026 JAMB policy meeting?", ["Tahir Mamman","Adamu Adamu","Tunji Alausa","Oby Ezekwesili"], 2, "Dr Maruf Tunji Alausa chaired the meeting on 11 May 2026."),
+ ("What does NELFUND stand for?", ["National Education Loan Fund","Nigerian Education Loan Fund","Nigerian Elementary Learning Fund","National Endowment for Learning and Development"], 1, "The Nigerian Education Loan Fund gives student loans for tuition and upkeep."),
+ ("What interest rate do NELFUND student loans charge?", ["0% (interest-free)","5%","10%","Same as bank rates"], 0, "NELFUND loans are interest-free; repayment starts after graduation and NYSC."),
+ ("About how many students had received NELFUND loans by November 2026?", ["167,000","670,000","1.67 million","16.7 million"], 2, "NELFUND reported ₦375.28 billion paid to 1,675,474 students across 320 institutions."),
+ ("Which state had the highest number of 2026 UTME registrations?", ["Kano","Oyo","FCT","Lagos"], 3, "Lagos led with about 381,814 candidates, followed by Ogun and Oyo."),
+ ("What does JAMB stand for?", ["Joint Admissions and Matriculation Board","Joint Academic and Matriculation Body","Junior Admissions and Merit Board","Joint Admission Management Board"], 0, "JAMB conducts the UTME and manages admissions through CAPS."),
+ ("In JAMB's admission process, what does CAPS stand for?", ["Candidate Admission Placement Service","Central Admissions Processing System","Computerised Assessment and Placement Scheme","Central Academic Profile Software"], 1, "Admission letters are issued through the Central Admissions Processing System."),
+ ("Obafemi Awolowo University was founded in 1962 under what name?", ["University College, Ife","University of Ife","Western Nigeria University","Oduduwa University"], 1, "It was the University of Ife until it was renamed after Chief Obafemi Awolowo in 1987."),
+ ("Which is Nigeria's oldest university, founded in 1948 as a University College?", ["University of Nigeria, Nsukka","University of Lagos","University of Ibadan","Ahmadu Bello University"], 2, "The University of Ibadan began in 1948 as University College, Ibadan."),
+ ("Which body regulates and accredits Nigerian universities?", ["NUC","NBTE","NCCE","WAEC"], 0, "The National Universities Commission regulates universities; NBTE handles polytechnics and NCCE colleges of education."),
+ ("The West African Examinations Council (WAEC) has its headquarters in:", ["Lagos","Abuja","Accra","Freetown"], 2, "WAEC, founded in 1952, is headquartered in Accra, Ghana."),
+ ("The National Youth Service Corps (NYSC) was established in which year?", ["1960","1970","1973","1979"], 2, "General Yakubu Gowon set up the NYSC in 1973 to promote unity after the civil war."),
+ ("Under Nigeria's Universal Basic Education programme, how many years of basic education are free and compulsory?", ["6","9","12","3"], 1, "UBE covers 9 years: 6 years of primary and 3 years of junior secondary school."),
+],
+"Science": [
+ ("What is the refining capacity of the Dangote Petroleum Refinery in Lekki, Lagos?", ["150,000 barrels per day","350,000 barrels per day","650,000 barrels per day","1.2 million barrels per day"], 2, "At 650,000 barrels per day it is Africa's largest refinery and the world's largest single-train refinery."),
+ ("On 1 December 2026, the Dangote Refinery listed its shares on the Nigerian Exchange under which ticker?", ["DANGCEM","DANGREF","DANOIL","DPRP"], 1, "It listed as DANGREF; DANGCEM is Dangote Cement."),
+ ("Nigeria's 2026 satellite programme includes two communications satellites. What are they called?", ["NigeriaSat-3 and NigeriaSat-4","NigComSat-2A and NigComSat-2B","SatNaija-1 and 2","EduSat-1 and EduSat-2"], 1, "The FEC approved NigComSat-2A and NigComSat-2B in August 2026, targeted for launch in 2028 and 2029."),
+ ("How many new satellites are in the programme NASRDA said was 95% through procurement in October 2026?", ["2","4","6","10"], 2, "Three optical Earth-observation satellites, one radar (SAR) satellite and two communications satellites."),
+ ("A Synthetic Aperture Radar (SAR) satellite is useful mainly because it can:", ["Take pictures only on sunny days","See through clouds and image at night","Broadcast television signals","Measure air temperature only"], 1, "SAR uses radar, not sunlight, so it works through cloud cover and in darkness."),
+ ("What does NASRDA stand for?", ["National Air and Space Research and Defence Agency","Nigerian Agency for Satellite Research and Data Analysis","National Space Research and Development Agency","National Atmospheric Science Research and Development Authority"], 2, "NASRDA, in Abuja, runs Nigeria's space programme."),
+ ("Nigeria's first communications satellite, NigComSat-1, was launched in:", ["1999","2003","2007","2015"], 2, "NigComSat-1 was launched from China in May 2007; NigeriaSat-1 (Earth observation) went up in 2003."),
+ ("Enugu State broke ground in late 2026 on a 660-megawatt power plant at Amansiodo. What fuel will it use?", ["Solar energy","Coal","Natural gas","Nuclear fuel"], 1, "It is a coal-fired plant, fitting Enugu's nickname \"the Coal City State\"."),
+ ("Lassa fever, which causes outbreaks in Nigeria every dry season, is spread mainly by:", ["Mosquitoes","Tsetse flies","Mastomys rats (multimammate rats)","Contaminated water only"], 2, "People catch Lassa virus from food or surfaces contaminated by infected rats' urine or droppings."),
+ ("Lassa fever is named after Lassa, the town where it was first identified in 1969. Lassa is in which state?", ["Borno","Edo","Ondo","Plateau"], 0, "Lassa is a town in Borno State."),
+ ("In which year did the WHO certify Nigeria free of wild poliovirus?", ["2014","2017","2020","2023"], 2, "Nigeria was declared free of wild polio in August 2020, which made all of Africa wild-polio-free."),
+ ("Which Nigerian doctor is honoured for helping stop the spread of Ebola in Lagos in 2014?", ["Dr Stella Ameyo Adadevoh","Dr Ngozi Okonjo-Iweala","Prof. Grace Alele-Williams","Dr Oluwole Akande"], 0, "Dr Adadevoh isolated the first patient and died of the disease; Nigeria contained the outbreak."),
+ ("The HPV vaccine that Nigeria introduced for girls aged 9–14 in 2023 mainly protects against which cancer?", ["Breast cancer","Cervical cancer","Lung cancer","Prostate cancer"], 1, "HPV causes most cases of cervical cancer."),
+ ("Nigeria has the world's highest number of babies born with sickle cell disease. A person with sickle cell anaemia usually has which genotype?", ["AA","AS","SS","AC"], 2, "SS means two sickle genes; AS is the carrier (trait) genotype."),
+ ("Nigeria's \"Bonny Light\" crude oil is called \"sweet\" because it is low in:", ["Sugar","Sulphur","Water","Carbon"], 1, "Sweet crude has low sulphur, so it is easier and cheaper to refine."),
+ ("The Harmattan, the dry, dusty wind felt across Nigeria from about November to March, blows from:", ["The Atlantic Ocean","The Sahara Desert","The Gulf of Guinea","Lake Chad only"], 1, "The Harmattan is a dry north-easterly trade wind carrying dust from the Sahara."),
+ ("The Rivers Niger and Benue meet at which town?", ["Lokoja","Onitsha","Makurdi","Jebba"], 0, "The confluence is at Lokoja, Kogi State."),
+ ("Nigeria's highest point, Chappal Waddi, is in which state?", ["Plateau","Adamawa","Taraba","Cross River"], 2, "Chappal Waddi (about 2,419 m) is on the Mambilla/Gotel mountains in Taraba State."),
+ ("Kainji Dam, one of Nigeria's main hydroelectric power stations, is on which river?", ["River Benue","River Niger","Cross River","River Kaduna"], 1, "Kainji Dam is on the River Niger in Niger State."),
+ ("Gas flaring in the Niger Delta mainly releases which greenhouse gas into the air?", ["Oxygen","Nitrogen","Carbon dioxide","Helium"], 2, "Burning natural gas produces carbon dioxide, and unburnt methane also escapes."),
+],
+"Mathematics": [
+ ("Each of Nigeria's 36 states elects 3 senators and the FCT elects 1. How many senators are there?", ["108","109","110","111"], 1, "36 × 3 + 1 = 109."),
+ ("Nigeria has 774 local government areas, including the FCT's 6 area councils. How many LGAs are in the 36 states?", ["738","768","770","780"], 1, "774 − 6 = 768."),
+ ("The House of Representatives has 360 members. A constitutional amendment needs a two-thirds majority. How many members is that?", ["180","240","270","300"], 1, "⅔ × 360 = 240."),
+ ("The national minimum wage rose from ₦30,000 to ₦70,000 a month in 2024. What was the percentage increase?", ["40%","57%","133⅓%","233⅓%"], 2, "(70,000 − 30,000) ÷ 30,000 × 100 = 133⅓%."),
+ ("At the ₦70,000 monthly minimum wage, how much does a worker earn in a year?", ["₦700,000","₦770,000","₦840,000","₦940,000"], 2, "70,000 × 12 = ₦840,000."),
+ ("Nigeria's VAT rate is 7.5%. How much VAT is charged on a ₦20,000 item?", ["₦750","₦1,500","₦2,000","₦7,500"], 1, "7.5% of 20,000 = 0.075 × 20,000 = ₦1,500."),
+ ("Under the Nigeria Tax Act (from 2026), the first ₦800,000 of chargeable income is taxed at 0% and the next ₦2,200,000 at 15%. What is the tax on ₦2,000,000?", ["₦120,000","₦180,000","₦300,000","₦330,000"], 1, "(2,000,000 − 800,000) × 15% = 1,200,000 × 0.15 = ₦180,000."),
+ ("Using the same bands (0% on the first ₦800,000, 15% on the next ₦2,200,000), what is the tax on ₦3,000,000?", ["₦300,000","₦330,000","₦450,000","₦540,000"], 1, "2,200,000 × 15% = ₦330,000."),
+ ("Rent relief under the 2026 tax rules is 20% of rent paid, capped at ₦500,000. How much relief does someone paying ₦3,000,000 rent a year get?", ["₦300,000","₦500,000","₦600,000","₦3,000,000"], 1, "20% of 3,000,000 = ₦600,000, but the cap is ₦500,000."),
+ ("Dangote Refinery shares were sold in the IPO at ₦525. On listing day they rose 10%. What was the new price?", ["₦535.00","₦567.00","₦577.50","₦630.00"], 2, "525 × 1.10 = ₦577.50."),
+ ("Federal workers were promised a ₦70,000 monthly transport allowance from November 2026 to April 2027. What is the total per worker?", ["₦350,000","₦420,000","₦490,000","₦840,000"], 1, "November to April is 6 months: 6 × 70,000 = ₦420,000."),
+ ("The presidential election is scheduled for 16 January 2027. How many days is that after 1 December 2026?", ["45","46","47","48"], 1, "30 days to 31 December, plus 16 days in January = 46."),
+ ("NELFUND paid about ₦375 billion to about 1.675 million students. What is the average per student, approximately?", ["₦22,400","₦224,000","₦2.24 million","₦2,240"], 1, "375,000,000,000 ÷ 1,675,000 ≈ ₦223,900, about ₦224,000."),
+ ("The top 2026 UTME score was 372 out of 400. What percentage is that?", ["90%","92%","93%","96%"], 2, "372 ÷ 400 × 100 = 93%."),
+ ("In the AFCON 2025 third-place shoot-out against Egypt, Nigeria scored 4 of its 5 penalties. What percentage did it convert?", ["60%","75%","80%","90%"], 2, "4 ÷ 5 × 100 = 80%."),
+ ("Nigeria became independent on 1 October 1960. How many years of independence did it mark on 1 October 2026?", ["64","65","66","67"], 2, "2026 − 1960 = 66."),
+ ("If the exchange rate is ₦1,380 to $1, how many naira is $50?", ["₦6,900","₦27,600","₦69,000","₦138,000"], 2, "50 × 1,380 = ₦69,000."),
+ ("A one-year treasury bill pays about 17% simple interest. What will ₦100,000 grow to after one year?", ["₦100,170","₦101,700","₦117,000","₦170,000"], 2, "100,000 + 17% of 100,000 = ₦117,000."),
+ ("A UTME candidate scores 68, 72, 55 and 85 in the four subjects. What is the aggregate score out of 400?", ["270","275","280","285"], 2, "68 + 72 + 55 + 85 = 280."),
+ ("A student borrows ₦300,000 interest-free and repays ₦12,500 a month. How many months will repayment take?", ["20","24","25","30"], 1, "300,000 ÷ 12,500 = 24 months."),
+],
+}
+out = ["/* Suggested questions for the AngloMoz Grand Final (v2.2.1): Nigeria-focused.",
+       "   Well-known Nigerian facts plus current affairs up to December 2026, in four subjects.",
+       "   Admins pick from these in Admin → Final → Questions; nothing is used until an admin adds it.",
+       "   Generated by tools/build-final-questions.py — edit that file and re-run it rather than editing this one.",
+       "   Format: [question, [option A, B, C, D], index of the correct option (0 = A), short explanation] */",
+       "const RAW = {"]
+for s, qs in Q.items():
+    assert len(qs) == 20, (s, len(qs))
+    out.append(f"  {s}: [")
+    for t, o, a, e in qs:
+        assert len(o) == 4 and len(set(o)) == 4 and 0 <= a < 4, t
+        out.append("    " + json.dumps([t, o, a, e], ensure_ascii=False) + ",")
+    out.append("  ],")
+out += ["};", "const list = [];", "for (const [subject, qs] of Object.entries(RAW)) {",
+        "  qs.forEach(([text, options, answer, explanation], i) => {",
+        "    list.push({ id: `fn_${subject.slice(0, 3).toLowerCase()}_${String(i + 1).padStart(2, '0')}`, subject, text, options, answer, explanation, points: 1 });",
+        "  });", "}", "module.exports = list;", ""]
+p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "final-questions.js")
+open(p, "w", encoding="utf-8").write("\n".join(out))
+from collections import Counter
+print("written", sum(len(v) for v in Q.values()), "answer spread", Counter(a for v in Q.values() for _,_,a,_ in v))

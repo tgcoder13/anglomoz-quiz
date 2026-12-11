@@ -34,10 +34,10 @@ Use a computer (laptop or desktop) with **Google Chrome** for the setup. A phone
    - Leave everything else as it is and click **Create repository**.
 3. On the next page, click the link **"uploading an existing file"**.
 4. Open your unzipped **`anglomoz`** folder on your computer. Select **everything inside it** (Ctrl + A), then drag it into the GitHub upload box.
-   - ⚠️ Drag the **contents** of the folder, not the `anglomoz` folder itself. `package.json` must end up at the top level of the repository.
+   - Drag the **contents** of the folder, not the `anglomoz` folder itself. `package.json` must end up at the top level of the repository.
    - If `.gitignore` doesn't show up because it's a hidden file, that's okay.
 5. Wait for the uploads to finish, then click the green **Commit changes** button.
-6. Check that you can see `package.json`, `server.js`, `storage.js` and the `public` folder listed on the repository page. ✅
+6. Check that you can see `package.json`, `server.js`, `storage.js` and the `public` folder listed on the repository page. 
 
 ---
 
@@ -51,7 +51,7 @@ Use a computer (laptop or desktop) with **Google Chrome** for the setup. A phone
    - Click **Create Deployment**.
 3. **Create a database user.** A security box will appear.
    - **Username:** for example `anglomoz`
-   - **Password:** click **Autogenerate Secure Password**, then copy the password into your notepad 📝.
+   - **Password:** click **Autogenerate Secure Password**, then copy the password into your notepad .
      *If you type your own password instead, use only letters and numbers. Symbols like `@ : / ? #` break the connection string.*
    - Click **Create Database User**.
 4. **Allow Render to connect.**
@@ -69,7 +69,7 @@ Use a computer (laptop or desktop) with **Google Chrome** for the setup. A phone
      ```
    - Paste it into your notepad. **Replace `<db_password>`, including the `< >`, with your password from step 3.**
      For example: `mongodb+srv://anglomoz:Xy7Pq2Lm9Rt4@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`
-   - 📝 Keep this string safe. It's the key to your database.
+   - Keep this string safe. It's the key to your database.
 
 You don't need to create any tables or collections. The website sets everything up by itself the first time it starts.
 
@@ -109,8 +109,8 @@ You don't need to create any tables or collections. The website sets everything 
    Created new database with admin accounts: ANG/26/27/002 (Angola), MOZ/20/27/002 (Mozambique), Twingod (all)
    AngloMoz Quiz running on http://0.0.0.0:10000
    ```
-   ...followed by **"Your service is live 🎉"**.
-9. Click your link at the top of the page (e.g. `https://anglomoz.onrender.com`). The site is online! 🎉
+   ...followed by **"Your service is live "**.
+9. Click your link at the top of the page (e.g. `https://anglomoz.onrender.com`). The site is online! 
    - **Admin portal:** log in with the same three admin accounts and passwords as before.
    - **Occupants** can sign up straight away.
 
@@ -131,7 +131,7 @@ Free Render sites fall asleep after 15 minutes without visitors, and the next vi
    - **URL:** `https://YOUR-SITE.onrender.com/healthz`, using your real link with `/healthz` at the end
    - **Execution schedule:** **Every 10 minutes**
    - Click **Create**.
-3. After about 10 minutes, open the job's **History**. It should show **200 OK** and the response `ok`. ✅
+3. After about 10 minutes, open the job's **History**. It should show **200 OK** and the response `ok`. 
 
 **Alternative: UptimeRobot.** At https://uptimerobot.com, click **Add New Monitor**, choose type **HTTP(s)**, paste the same `/healthz` URL and set the interval to **5 minutes**. It also emails you if the site goes down. You can use both services; that's fine.
 
@@ -143,7 +143,7 @@ Free Render sites fall asleep after 15 minutes without visitors, and the next vi
 
 The online site starts empty, apart from the three admin accounts. To copy data from the preview site:
 
-1. On the **old (preview) site**, log in as **Twingod** and go to **Settings**, then **💾 Backup & restore**, then **Download backup**.
+1. On the **old (preview) site**, log in as **Twingod** and go to **Settings**, then **Backup & restore**, then **Download backup**.
 2. On the **new Render site**, log in as **Twingod** and go to **Settings**, then **Restore from backup…**. Choose the file and confirm.
 3. You'll be logged out. Log in again and everything will be there.
 
@@ -164,7 +164,7 @@ Go to **Settings → Download backup** as Twingod and keep the files in Google D
 4. Render redeploys automatically in about 2–3 minutes.
 
 Your data is safe in MongoDB and isn't affected by updates.
-⚠️ **Don't update while a quiz is live.** The site restarts for about a minute during an update.
+**Don't update while a quiz is live.** The site restarts for about a minute during an update.
 
 **Watch your usage (once a month).**
 - **Render:** go to **Billing / Usage** and check bandwidth (5 GB free each month) and instance hours (750).
