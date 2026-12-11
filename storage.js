@@ -22,7 +22,7 @@ const COLLECTIONS = {
   certTemplates: x => x.id,   // v2.0 certificate designs (one document per design)
   judges: x => x.id,          // v2.3 Final judges
 };
-const META_FIELDS = ['finalLegacyV22', 'secret', 'dismissed', 'dictionary', 'certs', 'final']; // certs = v2.0 certificate approvals, final = v2.2 Grand Final
+const META_FIELDS = ['finalLegacyV22', 'secret', 'dismissed', 'dictionary', 'certs', 'final', 'finalTest']; // certs = v2.0 certificate approvals, final = v2.2 Grand Final
 
 class FileStore {
   constructor(file) { this.file = file; this.kind = 'file'; }

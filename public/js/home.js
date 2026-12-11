@@ -177,7 +177,7 @@ async function loadFinalBox() {
     fetch: () => api('GET', '/api/public/final'),
     render: st => {
       const announced = st.finalists && (st.finalists.Angola || st.finalists.Mozambique);
-      if (st.status === 'setup' && !announced) return '';
+      if (st.test || (st.status === 'setup' && !announced)) return ''; // rehearsals are not shown on the public home page
       const live = st.status === 'live';
       return `<div class="card final-hero ${st.status}" style="margin-top:22px;text-align:left">
         <div class="spread"><h3 style="margin:0">${esc(st.title)}</h3><div class="row" style="gap:8px"><span class="badge ${live ? 'open' : st.status === 'ended' ? 'closed' : 'upcoming'}">${live ? 'LIVE NOW' : st.status === 'ended' ? 'Finished' : 'Finalists announced'}</span><a class="btn sm" href="#/final">${live ? 'Watch live' : 'Open the Final page'}</a></div></div>

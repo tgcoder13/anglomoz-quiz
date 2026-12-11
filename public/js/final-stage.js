@@ -338,6 +338,10 @@
 
   // The full stage. opts: { priv, onAnswer, big, compact }
   function html(st, opts = {}) {
+    const tb = st.test ? '<div class="fs-testbar">TEST RUN: test accounts only. This is not the real Final, and nothing in it counts.</div>' : '';
+    return tb + htmlInner(st, opts);
+  }
+  function htmlInner(st, opts) {
     if (st.status === 'setup') return setupView(st);
     const ph = st.run ? st.run.phase : null, R = st.round;
     let main;

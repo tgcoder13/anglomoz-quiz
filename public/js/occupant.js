@@ -185,9 +185,9 @@ async function renderDashboard() {
     const w = c.award.certificate;
     box.innerHTML = `<a class="cert-ready" href="#/occupant/profile"><span style="font-size:2rem">${w ? ['1st', '2nd', '3rd', '4th', '5th'][w.rank - 1] : ''}</span><div style="flex:1"><b>${w ? `Congratulations! You finished ${PLACE_TXT[w.rank - 1]} overall.` : 'Your Certificate of Participation is ready!'}</b><div class="small">${ready.length === 2 ? 'Your winner\u2019s certificate and your Certificate of Participation are approved.' : 'It has been approved.'} Tap to view, download or print.</div></div><span class="btn sm">Open →</span></a>`;
   }).catch(() => {});
-  if (me.tourSeen !== Tour.VERSION && !window.__occTourShown) {
+  if (false) { // the "What's new" tutorial is for admins only
     window.__occTourShown = true;
-    setTimeout(() => { if (!quizState && $('#quizList')) Tour.show('occupant', { onDone: () => { me.tourSeen = Tour.VERSION; call('POST', '/api/occupant/tour-seen', { version: Tour.VERSION }).catch(() => {}); } }); }, 500);
+    setTimeout(() => { if (!quizState && $('#quizList')) Tour.show('occupant', { onDone: () => { me.tourSeen = Tour.OCC_VERSION; call('POST', '/api/occupant/tour-seen', { version: Tour.OCC_VERSION }).catch(() => {}); } }); }, 500);
   }
 }
 
@@ -327,6 +327,9 @@ const FINAL_STATE = { setup: ['upcoming', 'Coming soon'], live: ['open', 'LIVE N
 const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 // The Final card at the top of "My Quizzes"
 function finalCard(f) {
+  // While the admins run a rehearsal, ordinary occupants only see a short note (the real Final has not started)
+  if (f.test && !me.test) return `<div class="card final-card setup"><div class="spread"><span class="badge upcoming">Rehearsal</span><span class="hall-tag both">Both halls</span></div>
+    <h3 style="margin:8px 0 4px">The admins are testing the Final</h3><div class="final-q wait">This is a practice run with test accounts. Nothing in it counts, and the real Final has not started yet.</div></div>`;
   const [cls, label] = FINAL_STATE[f.status] || FINAL_STATE.setup;
   const mine = f.status === 'setup' ? f.finalists && f.finalists[me.hall] : f.myHallAnnounced;
   let line;
@@ -763,7 +766,7 @@ async function renderProfile() {
   const st = d.stats, earned = d.badges.filter(b => b.earned);
   const initials = me.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
   app.innerHTML = `<div class="container" style="max-width:1000px;padding:26px 0 60px">
-    <div class="spread"><a href="#/occupant/dashboard" class="muted small">← Back to my home</a><button class="btn ghost sm" id="tourBtn">What's new</button></div>
+    <div class="spread"><a href="#/occupant/dashboard" class="muted small">← Back to my home</a></div>
     <div class="card welcome ${esc(me.hall)}" style="margin-top:10px">
       <div class="profile-head" style="flex:1">
         <div class="avatar ${esc(me.hall)}">${esc(initials)}</div>
@@ -831,7 +834,6 @@ async function renderProfile() {
     </div>
   </div>`;
   loadMyCerts();
-  $('#tourBtn').onclick = () => Tour.show('occupant');
   $('#pf').onsubmit = async e => {
     e.preventDefault();
     const btn = e.submitter || $('#pf button'); setBusy(btn, true, 'Saving…');

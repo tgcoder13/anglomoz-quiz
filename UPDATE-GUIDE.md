@@ -1,4 +1,4 @@
-# Updating your live site to version 2.4 (about 10 minutes)
+# Updating your live site to version 2.5 (about 10 minutes)
 
 Your site is already running on Render, with your data in MongoDB Atlas. To update it you only
 replace the **code files on GitHub**. Render sees the change and rebuilds the site by itself.
@@ -18,7 +18,7 @@ replace the **code files on GitHub**. Render sees the change and rebuilds the si
 3. Keep the file safe. If anything goes wrong you can restore it with the same card.
 
 ## Step 2: Unzip the new version
-1. Download **`anglomoz-quiz.zip`** (version 2.4) and unzip it.
+1. Download **`anglomoz-quiz.zip`** (version 2.5) and unzip it.
 2. You get an **`anglomoz`** folder.
 
 ## Step 3: Upload the new files to GitHub (3 minutes)
@@ -26,12 +26,13 @@ replace the **code files on GitHub**. Render sees the change and rebuilds the si
 2. Click **Add file → Upload files**.
 3. Open the unzipped **`anglomoz`** folder, select **everything inside it** (Ctrl + A), and drag it into the upload box.
    - GitHub replaces the old files with the same name and adds the new ones
+     (v2.5 adds no new files; it changes `final.js`, `server.js`, `storage.js` and several files in `public`. Upload everything.)
      (v2.4 adds no new files; it changes `final.js` and several files in `public`. Upload everything.)
      (v2.3 adds three new files: **`final.js`** (next to `server.js`), **`public/js/final-stage.js`** and **`public/js/judge.js`**. **Make sure all three are uploaded**, or the site won't start.)
      (v2.2 adds one new file: **`final-questions.js`** (next to `server.js`), the 80 suggested Final questions (Nigeria-focused: well-known facts and current affairs). **Make sure it is uploaded**, or the site won't start.
      If you are coming from 1.5.x: v2.0 added one new file, **`public/js/qrcode.js`**, the QR code maker. Make sure it is uploaded.)
    - Do **not** upload a `node_modules` or `data` folder if you have one. They are not needed.
-4. In the box at the bottom type something like `Version 2.4` and click **Commit changes**.
+4. In the box at the bottom type something like `Version 2.5` and click **Commit changes**.
 
 ## Step 4: Watch Render update (2–5 minutes)
 1. Open **dashboard.render.com** → your web service.
@@ -61,6 +62,52 @@ Your cron-job.org pinger does not need any change: `/healthz` is the same.
 | Need to go back to the old version | GitHub → **Commits** → open the commit before "Version 1.5" → **Browse files**… or easier: in Render, **Events** → click an older deploy → **Rollback**. |
 
 ---
+
+## What changes in version 2.5: test mode for the Final, and judge passwords
+
+### Test mode: rehearse the Final on the live site, then put everything back
+**Any of the 3 admins** (ANG/26/27/002, MOZ/20/27/002 or Twingod) can start and end test mode.
+
+**Start**
+1. Admin → **Final** → **Quizmaster** tab → **Set up a test run**.
+2. Choose **how many test finalists per hall** (1 to 4). 1 per hall is enough.
+   Optional: tick **Add computer players** so each hall has 4 (the computer picks numbers and answers by itself).
+   Tick **shorter rounds** for a quicker test.
+3. Press **Start test mode**. The site saves the real Final (settings, finalists, question pool, readiness, any results)
+   and the real judges, then creates the test accounts. **The test passwords are always the same:**
+
+| Who | Where to log in | Username | Password |
+|---|---|---|---|
+| Test finalists | Occupant page | **ANG/TEST/1**, **MOZ/TEST/1** (then /2, /3, /4 if you chose more) | **test1234** |
+| Test judges | Admin page → **Judge login** | **testjudge1**, **testjudge2**, **testjudge3**, **testjudge4** | **judge1234** |
+
+4. A yellow **TEST MODE ON** card shows the logins and which test judges have logged in.
+
+**Play** (example: you and the two hall executives)
+- One person is quizmaster on a laptop (Admin → Final → Quizmaster).
+- The others log in as **ANG/TEST/1** and **MOZ/TEST/1** on their phones.
+- At least **one** person also logs in as **testjudge1** (another tab or device). The Final can start once **1 test judge has logged in**,
+  and in test mode **1 judge approval** moves each round on and ends the quiz.
+- Both hall admins press **We're ready**, then **Start the Final**.
+
+**While test mode is on**
+- Normal occupants only see a small **"The admins are testing the Final"** note. The home page hides the Final, and the big screen shows a **TEST RUN** bar.
+- The real judges cannot log in, and the finalists, question pool and judges cannot be edited (the real ones come back at the end).
+- Test accounts never see real quizzes and are not counted in any leaderboard, standing, certificate or occupant list.
+- The real Final rules are unchanged: 4 or 5 finalists per hall, 4 judges, 3 of 4 approvals.
+
+**End**
+- Any admin → Final → Quizmaster → **End test and restore the real Final** → confirm.
+- Every test account, test answer and test score is **deleted**. The real Final, finalists, question pool, settings, readiness and judges come back
+  **exactly** as they were the moment Start was pressed. You can run as many tests as you like.
+
+### "What's new" is for admins only
+The "What's new" tutorial no longer pops up for occupants, and the button has been removed from their profile page. Admins still get it.
+
+### Judge passwords: super admin only
+- **Final → Judges**: Twingod now sees a **Show** button next to each judge's password. Hall admins see the usernames only, and judges and occupants never see passwords.
+- Passwords are stored encrypted. Judges created **before** version 2.5 have no saved copy, so their line says "not saved yet".
+  Press **New password** once for each of them, and from then on the password shows.
 
 ## What changes in version 2.4: the new Final rounds
 **Before the day**

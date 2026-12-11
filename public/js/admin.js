@@ -1259,7 +1259,9 @@ async function renderFinalAdmin(tab) {
       <a href="#/admin/final/questions" class="${tab === 'questions' ? 'on' : ''}">Questions <span class="dim small">${f.pool.count}/${f.pool.max}</span></a>
       <a href="#/admin/final/judges" class="${tab === 'judges' ? 'on' : ''}">Judges <span class="dim small">${f.judgeList.length}/4</span></a>
     </div>
+    <div id="finTest"></div>
     <div id="finTab"></div>`;
+  finalTestPanel(f, tab);
   if (tab === 'rounds') return finalRoundsTab(f);
   if (tab === 'finalists') return finalFinalistsTab(f);
   if (tab === 'questions') return finalQuestionsTab(f);
@@ -1548,18 +1550,25 @@ Answer: B"></textarea>
 }
 /* ---- Judges ---- */
 function finalJudgesTab(f) {
-  const box = $('#finTab'), sup = isSuper();
+  const box = $('#finTab'), sup = isSuper(), test = !!f.test;
+  const pwLine = j => !sup ? '' : j.password ? `<div class="dim small">Password: <span class="mono" data-pwtxt="${j.id}">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span> <button class="btn ghost sm" data-pwshow="${j.id}" style="padding:2px 8px">Show</button></div>`
+    : '<div class="dim small">Password: not saved yet. Use <b>New password</b> once and it will show here.</div>';
   box.innerHTML = `<div class="grid g2">
-    <div class="card"><h3>The judges (${f.judgeList.length} of 4)</h3>
-      ${f.judgeList.length ? f.judgeList.map(j => `<div class="final-person"><span class="av">${esc(j.name.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase())}</span><div style="flex:1;min-width:0"><b>${esc(j.name)}</b><div class="dim small">Username: <span class="mono">${esc(j.username)}</span></div></div>
-        ${sup ? `<button class="btn ghost sm" data-jpw="${j.id}">New password</button>${f.status !== 'live' ? `<button class="btn ghost sm" data-jdel="${j.id}">Remove</button>` : ''}` : ''}</div>`).join('') : '<p class="dim">No judges yet.</p>'}
-      <p class="hint" style="margin-top:12px">Judges log in on the <b>Admin</b> page with the <b>Judge login</b> button. They see everything live (including each finalist's answer), can add or remove points with a written reason, and approve each round. The winner is announced only after at least 3 of the 4 approve.</p></div>
-    <div class="card">${sup ? (f.judgeList.length < 4 ? `<h3>Add a judge</h3>
+    <div class="card"><h3>${test ? 'Test judges' : 'The judges'} (${f.judgeList.length} of 4)</h3>
+      ${f.judgeList.length ? f.judgeList.map(j => `<div class="final-person"><span class="av">${esc(j.name.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase())}</span><div style="flex:1;min-width:0"><b>${esc(j.name)}</b><div class="dim small">Username: <span class="mono">${esc(j.username)}</span></div>${pwLine(j)}</div>
+        ${sup && !test ? `<button class="btn ghost sm" data-jpw="${j.id}">New password</button>${f.status !== 'live' ? `<button class="btn ghost sm" data-jdel="${j.id}">Remove</button>` : ''}` : ''}</div>`).join('') : '<p class="dim">No judges yet.</p>'}
+      <p class="hint" style="margin-top:12px">Judges log in on the <b>Admin</b> page with the <b>Judge login</b> button. They see everything live (including each finalist's answer), can add or remove points with a written reason, approve each round, press End quiz and reveal the places.${sup ? ' Only you (the super admin) can see the passwords.' : ' The passwords are only visible to the super admin.'}</p></div>
+    <div class="card">${test ? '<h3>Test mode is on</h3><p class="muted small">These are temporary test judges. The real judges come back when Twingod ends the test.</p>' : sup ? (f.judgeList.length < 4 ? `<h3>Add a judge</h3>
       <div class="field"><label>Full name</label><input id="jName" maxlength="80" placeholder="e.g. Dr. A. Bello"></div>
       <div class="field"><label>Username</label><input id="jUser" maxlength="40" placeholder="e.g. judge1"></div>
       <div class="field"><label>Password (at least 6 characters)</label><input id="jPass" type="password" maxlength="100"></div>
       <button class="btn primary" id="jAdd">Add judge</button>` : '<h3>All 4 judges are registered</h3><p class="muted small">Remove a judge to add someone else.</p>')
-      : '<h3>Judges are added by the super admin</h3><p class="muted small">Ask the super admin (Twingod) to register the 4 judges.</p>'}</div></div>`;
+      : '<h3>Judges are added by the super admin</h3><p class="muted small">Ask the super admin (Twingod) to register the 4 judges and give them their passwords.</p>'}</div></div>`;
+  const pwOf = Object.fromEntries(f.judgeList.map(j => [j.id, j.password]));
+  $$('[data-pwshow]').forEach(b => b.onclick = () => {
+    const t = $(`[data-pwtxt="${b.dataset.pwshow}"]`), on = b.textContent === 'Show';
+    t.textContent = on ? pwOf[b.dataset.pwshow] : '\u2022'.repeat(8); b.textContent = on ? 'Hide' : 'Show';
+  });
   if ($('#jAdd')) $('#jAdd').onclick = async () => {
     try { await call('POST', '/api/admin/final/judges', { name: $('#jName').value, username: $('#jUser').value, password: $('#jPass').value }); toast('Judge added. Give them their username and password.', 'success', 5000); renderFinalAdmin('judges'); } catch (e) { toast(e.message, 'error', 5000); }
   };
@@ -1569,8 +1578,45 @@ function finalJudgesTab(f) {
   });
   $$('[data-jpw]').forEach(b => b.onclick = () => {
     const m = modal(`<h3>New password</h3><div class="field"><label>New password (at least 6 characters)</label><input id="jNew" type="password"></div><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="jSave">Save</button></div>`);
-    $('#jSave').onclick = async () => { try { await call('PUT', `/api/admin/final/judges/${b.dataset.jpw}`, { password: $('#jNew').value }); toast('Password changed.', 'success'); m.close(); } catch (e) { toast(e.message, 'error'); } };
+    $('#jSave').onclick = async () => { try { await call('PUT', `/api/admin/final/judges/${b.dataset.jpw}`, { password: $('#jNew').value }); toast('Password changed.', 'success'); m.close(); renderFinalAdmin('judges'); } catch (e) { toast(e.message, 'error'); } };
   });
+}
+/* ---- Test mode (rehearsal on the live site) ---- */
+function finalTestPanel(f, tab) {
+  const box = $('#finTest'), sup = isSuper(), T = f.test;
+  if (!T) {
+    if (tab !== 'control') { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="card test-card off"><div class="spread" style="align-items:flex-start;gap:14px"><div style="min-width:0"><h3 style="margin:0 0 4px">Test mode: rehearse the Final on this site</h3>
+      <p class="muted small" style="margin:0;max-width:760px">Try every round with the two hall admins before the real day. The real finalists, question pool, rounds, results and judges are put aside safely. Test finalists and 4 test judges are created. When you press <b>End test</b>, all test accounts and test answers are deleted and the real Final comes back exactly as it was.</p></div>
+      <button class="btn" id="testStart" ${f.status === 'live' ? 'disabled title="The real Final is running"' : ''}>Set up a test run</button></div></div>`;
+    $('#testStart').onclick = () => {
+      const m = modal(`<h3>Start test mode</h3>
+        <div class="field"><label>Test finalists per hall (played by people)</label><select id="tmHumans"><option value="1">1 per hall</option><option value="2">2 per hall</option><option value="3">3 per hall</option><option value="4">4 per hall</option></select></div>
+        <label class="row small" style="gap:8px;margin:0 0 8px"><input type="checkbox" id="tmComputer"> Add computer players so each hall has 4 finalists (they pick numbers and answer by themselves)</label>
+        <label class="row small" style="gap:8px;margin:6px 0 14px"><input type="checkbox" id="tmShort" checked> Use shorter rounds for the test (about 15 minutes)</label>
+        <div class="final-q wait small">Passwords: test finalists <b class="mono">test1234</b>${isSuper() ? ', test judges <b class="mono">judge1234</b>' : ''}. The Final can start once at least 1 test judge has logged in, and 1 judge approval moves each round on.<br>While test mode is on, occupants only see a short note, finalists, questions and judges cannot be edited, and the real judges cannot log in.</div>
+        <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="tmGo">Start test mode</button></div>`);
+      $('#tmGo').onclick = async () => {
+        try { await call('POST', '/api/admin/final/test/start', { humans: +$('#tmHumans').value, computer: $('#tmComputer').checked, short: $('#tmShort').checked }); m.close(); toast('Test mode is on. Share the test logins below.', 'success', 5000); renderFinalAdmin('control'); }
+        catch (e) { toast(e.message, 'error', 6000); }
+      };
+    };
+    return;
+  }
+  const fin = h => T.finalists.filter(x => x.hall === h).map(x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.matricNo)}</td><td>${x.computer ? '<span class="dim">Computer</span>' : `<span class="mono">${esc(x.password)}</span>`}</td></tr>`).join('');
+  box.innerHTML = `<div class="card test-card"><div class="spread" style="align-items:flex-start;gap:12px"><div><span class="badge test">TEST MODE ON</span>
+      <h3 style="margin:8px 0 2px">Rehearsal in progress</h3><div class="muted small">Started by ${esc(T.by)}, ${esc(fmtDate(T.startedAt))}${T.short ? ' &middot; shorter rounds' : ''}. The real Final is saved and comes back when an admin presses <b>End test</b>.</div></div>
+      <button class="btn danger" id="testEnd">End test and restore the real Final</button></div>
+    <div class="grid g2" style="margin-top:12px;gap:12px">
+      <div><b class="small">Test finalists</b> <span class="dim small">(Occupant page, matric number and password)</span>
+        <div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Name</th><th>Matric no.</th><th>Password</th></tr></thead><tbody>${fin('Angola')}${fin('Mozambique')}</tbody></table></div></div>
+      <div><b class="small">Test judges</b> <span class="dim small">(Admin page, then Judge login)</span>
+        <div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Name</th><th>Username</th><th>Password</th><th>Status</th></tr></thead><tbody>${T.judges.map(j => `<tr><td>${esc(j.name)}</td><td class="mono">${esc(j.username)}</td><td>${sup ? `<span class="mono">${esc(j.password || '')}</span>` : '<span class="dim">Ask Twingod</span>'}</td><td>${j.loggedIn ? '<span style="color:#34d399">Logged in</span>' : '<span class="dim">Not yet</span>'}</td></tr>`).join('')}</tbody></table></div>
+        <div class="hint" style="margin-top:6px">In test mode the Final can start once at least 1 test judge has logged in, and ${T.approvalsNeeded} judge approval moves each round on. Judges log in from the Admin page with <b>Judge login</b>.</div></div></div></div>`;
+  if ($('#testEnd')) $('#testEnd').onclick = async () => {
+    if (!(await confirmBox('End test mode?', 'All test accounts, test answers and test results are <b>deleted</b>. The real finalists, question pool, rounds, results and judges come back exactly as they were before the test.', { okText: 'End test and restore', danger: true }))) return;
+    try { await call('POST', '/api/admin/final/test/end'); toast('Test mode ended. The real Final is back.', 'success', 5000); renderFinalAdmin('control'); } catch (e) { toast(e.message, 'error', 6000); }
+  };
 }
 function finalQuestionDialog(q, subjects, after) {
   const v = q || { text: '', options: ['', '', '', ''], answer: 0, subject: 'General', explanation: '' };

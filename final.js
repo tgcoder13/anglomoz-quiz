@@ -18,6 +18,7 @@
    - Questions: 60% the admins' own, 40% generated, never one a finalist already saw in an earlier quiz.
    Everything lives in db.final; judge accounts live in db.judges. */
 
+const crypto = require('crypto');
 const FINAL_SUGGESTIONS = require('./final-questions');
 const FINAL_SUBJECTS = ['Art', 'Education', 'Science', 'Mathematics', 'General'];
 const FINALISTS_MIN = 4, FINALISTS_MAX = 5;
@@ -32,7 +33,7 @@ const ROUND_TYPES = {
   team: { name: 'Team round', kind: 'board', desc: 'The same numbered board. The halls take turns picking a number. Every member of the picking hall locks in their own answer, and the hall scores the team average.', defaults: { on: true, board: 30, turns: 5, seconds: 45, points: 2 } },
   speed: { name: 'Speed round', kind: 'self', desc: 'Questions keep coming on every finalist\'s phone, one after another. You cannot choose the questions, but you can skip. Answer as many as you can before the time runs out.', defaults: { on: true, count: 20, total: 90, points: 1 } },
   knockout: { name: 'Knockout', kind: 'calc', desc: 'No questions. All the scores so far are added up and the top 2 finalists from each hall go through to the final stage. Only the names are shown, not the scores.', defaults: { on: true, keep: KEEP_PER_HALL } },
-  final: { name: 'Final stage', kind: 'self', desc: 'The tie-breaker. The 4 remaining finalists each answer 10 questions on their phones. When everyone has finished, the judges end the quiz and reveal the places from 5th down to 1st.', defaults: { on: true, count: 10, seconds: 30, points: 1 } },
+  final: { name: 'Final stage', kind: 'self', desc: 'The tie-breaker. The 4 remaining finalists each answer the same set of questions on their phones. When everyone has finished, the judges end the quiz and reveal the places from 5th down to 1st.', defaults: { on: true, count: 10, seconds: 30, points: 1 } },
 };
 const r1 = n => Math.round(n * 10) / 10;
 const normQ = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -89,7 +90,29 @@ function mountFinal(ctx) {
   const log = (who, text) => { const f = F(); f.log.push({ at: new Date().toISOString(), who, text }); if (f.log.length > 800) f.log = f.log.slice(-800); };
   const curRound = () => { const f = F(); return f.run ? f.rounds[f.run.r] : null; };
   const roundIndex = key => F().rounds.findIndex(x => x.key === key);
+  // Test mode: 1 judge approval is enough; the real Final needs 3 of the 4 judges
+  const approvalsNeeded = () => (db().finalTest ? 1 : APPROVALS_NEEDED);
   const fail = (msg, code = 409) => { const e = new Error(msg); e.code = code; throw e; };
+
+  // Test mode: the real finalists, question pool and judges are saved away and come back exactly when the test ends,
+  // so changes to them during the test are blocked (they would be lost).
+  app.use((req, res, next) => {
+    if (!db() || !db().finalTest || req.method === 'GET') return next();
+    if (/^\/api\/admin\/final\/(questions|nominees|judges)/.test(req.path)) return res.status(409).json({ error: 'Test mode is on. Finalists, questions and judges cannot be changed until Twingod ends the test (the real ones come back then).' });
+    next();
+  });
+
+  /* ---------- judge passwords: kept encrypted so that only the super admin can read them ---------- */
+  const pwKey = () => crypto.createHash('sha256').update('judge-pw|' + db().secret).digest();
+  function encPw(pw) {
+    const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', pwKey(), iv);
+    const enc = Buffer.concat([c.update(String(pw), 'utf8'), c.final()]);
+    return [iv, c.getAuthTag(), enc].map(b => b.toString('base64')).join('.');
+  }
+  function decPw(s) {
+    try { const [iv, tag, enc] = String(s).split('.').map(x => Buffer.from(x, 'base64')); const d = crypto.createDecipheriv('aes-256-gcm', pwKey(), iv); d.setAuthTag(tag); return Buffer.concat([d.update(enc), d.final()]).toString('utf8'); }
+    catch { return null; }
+  }
 
   /* ---------- question pool helpers ---------- */
   // Question texts any finalist already saw in the selection-stage quizzes (never used again in the Final)
@@ -132,12 +155,14 @@ function mountFinal(ctx) {
   /* ---------- readiness ---------- */
   function checks() {
     const f = F(), out = [], s = f.settings, keys = enabledKeys(s), need = needed(s), ps = poolStats(), nf = finalistIds().length;
-    for (const h of HALLS) { const n = (f.nominees[h] && f.nominees[h].ids.length) || 0; out.push({ ok: n >= FINALISTS_MIN && n <= FINALISTS_MAX, text: `${h} Hall has nominated ${n ? n + ' finalist' + (n > 1 ? 's' : '') : 'no finalists yet'} (needs ${FINALISTS_MIN} or ${FINALISTS_MAX})` }); }
+    const T = db().finalTest;
+    for (const h of HALLS) { const n = (f.nominees[h] && f.nominees[h].ids.length) || 0; out.push(T ? { ok: n >= 1, text: `${h} Hall: ${n} test finalist${n === 1 ? '' : 's'}` } : { ok: n >= FINALISTS_MIN && n <= FINALISTS_MAX, text: `${h} Hall has nominated ${n ? n + ' finalist' + (n > 1 ? 's' : '') : 'no finalists yet'} (needs ${FINALISTS_MIN} or ${FINALISTS_MAX})` }); }
     out.push({ ok: keys.filter(k => OPTIONAL.includes(k)).length >= 1, text: `${keys.length} sections: ${keys.map(k => ROUND_TYPES[k].name).join(', ')}` });
     if (s.rounds.normal.on) { const n = nf * s.rounds.normal.turns; out.push({ ok: n <= s.rounds.normal.board, text: `Normal round: ${nf} finalists x ${s.rounds.normal.turns} turns = ${n} picks on a board of ${s.rounds.normal.board}` }); }
     if (s.rounds.team.on) { const n = 2 * s.rounds.team.turns; out.push({ ok: n <= s.rounds.team.board, text: `Team round: 2 halls x ${s.rounds.team.turns} turns = ${n} picks on a board of ${s.rounds.team.board}` }); }
     const nj = db().judges.length;
-    out.push({ ok: nj === JUDGES_NEEDED, text: `${nj} of ${JUDGES_NEEDED} judges registered` });
+    if (T) { const inn = db().judges.filter(j => j.test && j.loggedInAt).length; out.push({ ok: inn >= 1, text: inn ? `${inn} test judge${inn === 1 ? ' has' : 's have'} logged in (at least 1 needed)` : 'No test judge has logged in yet (at least 1 needed)' }); }
+    else out.push({ ok: nj === JUDGES_NEEDED, text: `${nj} of ${JUDGES_NEEDED} judges registered` });
     out.push({ ok: ps.ownUsable >= need.own, text: `Own (uploaded) questions: ${ps.ownUsable} usable, ${need.own} needed (60% of ${need.total})` });
     out.push({ ok: ps.generatedUsable >= need.generated, text: `Generated questions: ${ps.generatedUsable} usable, ${need.generated} needed (40% of ${need.total})` });
     for (const h of HALLS) out.push({ ok: !!f.ready[h], text: f.ready[h] ? `${h} admin is ready (${f.ready[h].by})` : `${h} admin has not clicked "We're ready" yet` });
@@ -248,8 +273,8 @@ function mountFinal(ctx) {
     const f = F(), priv = viewer.role === 'judge' || viewer.role === 'admin', run = f.run, now = Date.now();
     const occ = occMap();
     const out = {
-      version: 4, title: f.title, status: f.status, serverNow: now,
-      approvalsNeeded: APPROVALS_NEEDED, judgesNeeded: JUDGES_NEEDED, keepPerHall: KEEP_PER_HALL,
+      version: 4, title: f.title, status: f.status, serverNow: now, test: !!db().finalTest,
+      approvalsNeeded: approvalsNeeded(), judgesNeeded: JUDGES_NEEDED, keepPerHall: KEEP_PER_HALL,
       judges: db().judges.map(j => ({ id: priv ? j.id : undefined, name: j.name })),
       plan: enabledKeys().map(k => planItem(k, f.settings.rounds[k])),
     };
@@ -378,6 +403,7 @@ function mountFinal(ctx) {
       if (changed) run.seq++;
       if (selfFinishIfDone(R)) changed = true;
     }
+    if (D.finalTest && botTick()) changed = true;
     if (changed) saveDb();
   }
   function lockIfAllAnswered() {
@@ -441,7 +467,7 @@ function mountFinal(ctx) {
       return startFinal(by);
     }
     if (f.status !== 'live' || !run) fail('The Final is not running.');
-    const approvalsOk = x => Object.keys(x || {}).length >= APPROVALS_NEEDED;
+    const approvalsOk = x => Object.keys(x || {}).length >= approvalsNeeded();
     const now = Date.now();
     switch (action) {
       case 'next': { // board rounds: move to the next turn
@@ -506,7 +532,7 @@ function mountFinal(ctx) {
       }
       case 'nextRound': {
         if (run.phase !== 'summary') fail('Finish the current round first.');
-        if (!approvalsOk(R.approvals)) fail(`At least ${APPROVALS_NEEDED} of the ${JUDGES_NEEDED} judges must approve ${R.name} first (${Object.keys(R.approvals || {}).length} so far).`);
+        if (!approvalsOk(R.approvals)) fail(`At least ${approvalsNeeded()} of the ${JUDGES_NEEDED} judges must approve ${R.name} first (${Object.keys(R.approvals || {}).length} so far).`);
         if (run.r + 1 >= f.rounds.length) fail('There is no next round.');
         if (R.key === 'knockout') { const ko = knockoutCalc(); R.advance = ko.advance; R.out = ko.out; R.frozen = true; }
         enterRound(run.r + 1); log(by, `Started ${f.rounds[run.r].name}.`); break;
@@ -621,15 +647,18 @@ function mountFinal(ctx) {
   });
 
   /* ---- judges ---- */
-  const publicJudge = j => ({ id: j.id, name: j.name, username: j.username, createdAt: j.createdAt });
+  const publicJudge = j => ({ id: j.id, name: j.name, username: j.username, createdAt: j.createdAt, test: !!j.test });
+  // Only the super admin gets the password (decrypted); hall admins, judges and occupants never do
+  const judgeFor = A => j => (A && A.hall === 'all' ? { ...publicJudge(j), password: j.pwEnc ? decPw(j.pwEnc) : null } : publicJudge(j));
   app.post('/api/judge/login', (req, res) => {
     const username = clean(req.body?.username, 60).toLowerCase();
     const j = db().judges.find(x => x.username.toLowerCase() === username);
     if (!j || !verifyPassword(req.body?.password || '', j.salt, j.hash)) return res.status(401).json({ error: 'Incorrect judge username or password.' });
+    if (j.test && !j.loggedInAt) { j.loggedInAt = new Date().toISOString(); saveDb(); }
     res.json({ token: signToken({ role: 'judge', id: j.id }), judge: publicJudge(j) });
   });
   app.get('/api/judge/me', auth('judge'), (req, res) => res.json({ judge: publicJudge(req.judge) }));
-  app.get('/api/judge/final', auth('judge'), (req, res) => { res.set('Cache-Control', 'no-store'); res.json(state({ role: 'judge', id: req.judge.id })); });
+  app.get('/api/judge/final', auth('judge'), (req, res) => { res.set('Cache-Control', 'no-store'); if (req.judge.test && !req.judge.loggedInAt) { req.judge.loggedInAt = new Date().toISOString(); saveDb(); } res.json(state({ role: 'judge', id: req.judge.id })); });
   app.post('/api/judge/final/adjust', auth('judge'), (req, res) => {
     const f = F(), J = req.judge, b = req.body || {};
     if (f.status !== 'live' || !f.run) return res.status(409).json({ error: f.status === 'ended' ? 'The Final is over and the result has been announced.' : 'The Final has not started yet.' });
@@ -670,8 +699,8 @@ function mountFinal(ctx) {
       if (R.key !== 'final' || run.phase !== 'locked') return res.status(409).json({ error: R.key === 'final' && run.phase === 'running' ? 'Wait until all 4 finalists have answered their questions.' : 'The quiz can be ended in the final stage, once everyone has finished.' });
       R.endApprovals[J.id] = mark;
       const n = Object.keys(R.endApprovals).length;
-      log(`Judge ${J.name}`, `pressed End quiz (${n}/${APPROVALS_NEEDED}).`);
-      if (n >= APPROVALS_NEEDED) {
+      log(`Judge ${J.name}`, `pressed End quiz (${n}/${approvalsNeeded()}).`);
+      if (n >= approvalsNeeded()) {
         R.revealed = true; R.status = 'done';
         const pc = placesCalc();
         f.result = { places: pc.places, halls: pc.halls, champion: pc.places[0] ? pc.places[0].hall : null };
@@ -684,7 +713,7 @@ function mountFinal(ctx) {
       if (run.phase !== 'summary') return res.status(409).json({ error: 'Rounds can be approved when the quizmaster ends them.' });
       if (b.r !== undefined && parseInt(b.r, 10) !== run.r) return res.status(409).json({ error: 'That round is no longer the current one.' });
       R.approvals[J.id] = mark;
-      log(`Judge ${J.name}`, `approved ${R.name} (${Object.keys(R.approvals).length}/${APPROVALS_NEEDED}).`);
+      log(`Judge ${J.name}`, `approved ${R.name} (${Object.keys(R.approvals).length}/${approvalsNeeded()}).`);
     }
     run.seq++;
     saveDb(); res.json({ ok: true });
@@ -715,14 +744,14 @@ function mountFinal(ctx) {
       settings: f.settings, roundTypes: Object.fromEntries(ROUND_ORDER.map(k => [k, { name: ROUND_TYPES[k].name, desc: ROUND_TYPES[k].desc, kind: ROUND_TYPES[k].kind, optional: OPTIONAL.includes(k) }])), roundOrder: ROUND_ORDER,
       pool: { ...ps, mine: f.pool.filter(q => q.by === A.username).length, max: POOL_MAX, targetMin: POOL_TARGET_MIN }, need: needed(),
       suggestionsLeft: FINAL_SUGGESTIONS.filter(s => !f.pool.some(q => q.sourceId === s.id)).length,
-      judgeList: db().judges.map(publicJudge),
+      judgeList: db().judges.map(judgeFor(A)), test: testInfo(A),
       checks: c, canStart: c.every(x => x.ok),
     });
   });
   // Light version polled by the quizmaster control screen every second or so
   app.get('/api/admin/final/live', auth('admin'), (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const A = req.admin, f = F(), out = { ...state({ role: 'admin', id: A.id }), myHall: A.hall, isSuper: A.hall === 'all', ready: f.ready };
+    const A = req.admin, f = F(), out = { ...state({ role: 'admin', id: A.id }), myHall: A.hall, isSuper: A.hall === 'all', ready: f.ready, test: testInfo(A) };
     if (f.status === 'setup') { out.checks = checks(); out.canStart = out.checks.every(x => x.ok); }
     res.json(out);
   });
@@ -827,7 +856,7 @@ function mountFinal(ctx) {
     saveDb(); res.json({ ok: true });
   });
   // Judge accounts (the super admin creates them; hall admins can see the list)
-  app.get('/api/admin/final/judges', auth('admin'), (req, res) => res.json({ judges: db().judges.map(publicJudge), needed: JUDGES_NEEDED }));
+  app.get('/api/admin/final/judges', auth('admin'), (req, res) => res.json({ judges: db().judges.map(judgeFor(req.admin)), needed: JUDGES_NEEDED }));
   app.post('/api/admin/final/judges', auth('admin'), superOnly, (req, res) => {
     const D = db(), b = req.body || {};
     if (D.judges.length >= JUDGES_NEEDED) return res.status(400).json({ error: `There are already ${JUDGES_NEEDED} judges.` });
@@ -837,7 +866,7 @@ function mountFinal(ctx) {
     if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     const lower = username.toLowerCase();
     if (D.judges.some(j => j.username.toLowerCase() === lower) || D.admins.some(a => a.username.toLowerCase() === lower)) return res.status(409).json({ error: 'That username is already taken.' });
-    const j = { id: uid('jdg_'), name, username, ...hashPassword(password), createdAt: new Date().toISOString(), createdBy: req.admin.username };
+    const j = { id: uid('jdg_'), name, username, ...hashPassword(password), pwEnc: encPw(password), createdAt: new Date().toISOString(), createdBy: req.admin.username };
     D.judges.push(j); saveDb(); res.json({ ok: true, judge: publicJudge(j) });
   });
   app.put('/api/admin/final/judges/:id', auth('admin'), superOnly, (req, res) => {
@@ -845,7 +874,7 @@ function mountFinal(ctx) {
     if (!j) return res.status(404).json({ error: 'Judge not found.' });
     const b = req.body || {};
     if (b.name !== undefined) { const n = clean(b.name, 80); if (n.length < 2) return res.status(400).json({ error: 'Enter the judge\'s name.' }); j.name = n; }
-    if (b.password) { if (String(b.password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' }); Object.assign(j, hashPassword(String(b.password))); }
+    if (b.password) { if (String(b.password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' }); Object.assign(j, hashPassword(String(b.password)), { pwEnc: encPw(String(b.password)) }); }
     saveDb(); res.json({ ok: true, judge: publicJudge(j) });
   });
   app.delete('/api/admin/final/judges/:id', auth('admin'), superOnly, (req, res) => {
@@ -860,7 +889,135 @@ function mountFinal(ctx) {
     saveDb(); res.json({ ok: true });
   });
 
-  return { sweep, finalistIds };
+  /* ===================== TEST MODE (super admin) =====================
+     A full rehearsal on the live site. Starting it saves the real Final (settings, finalists, question pool, results)
+     and the real judges, then creates temporary test finalists (4 per hall) and 4 test judges. Some test finalists are
+     played by the computer. Ending it deletes every test account and puts the saved Final and judges back exactly. */
+  const TEST_FIN_PER_HALL = 4, TEST_FIN_PW = 'test1234', TEST_JUDGE_PW = 'judge1234';
+  const SHORT_ROUNDS = { normal: { on: true, board: 30, turns: 1, seconds: 20, points: 1 }, team: { on: true, board: 30, turns: 2, seconds: 25, points: 2 },
+    speed: { on: true, count: 10, total: 60, points: 1 }, knockout: { on: true, keep: KEEP_PER_HALL }, final: { on: true, count: 5, seconds: 20, points: 1 } };
+  const code = h => (h === HALLS[0] ? 'ANG' : 'MOZ');
+  function testInfo(A) {
+    const T = db().finalTest; if (!T) return null;
+    const occ = occMap(), sup = A && A.hall === 'all';
+    return { startedAt: T.startedAt, by: T.by, short: T.short, approvalsNeeded: approvalsNeeded(),
+      finalists: T.occupantIds.map(id => { const o = occ.get(id); return o ? { name: o.fullName, matricNo: o.matricNo, hall: o.hall, computer: T.botIds.includes(id), password: T.botIds.includes(id) ? null : T.finalistPassword } : null; }).filter(Boolean),
+      judges: db().judges.filter(j => j.test).map(j => ({ name: j.name, username: j.username, loggedIn: !!j.loggedInAt, password: sup ? decPw(j.pwEnc) : undefined })) };
+  }
+  function testStart(A, b) {
+    const D = db(), f = F();
+    if (D.finalTest) fail('Test mode is already on.');
+    if (f.status === 'live') fail('The real Final is running right now. Use test mode before or after it.');
+    const humans = Math.max(1, Math.min(TEST_FIN_PER_HALL, parseInt(b.humans, 10) || 1)), short = b.short !== false, fill = !!b.computer;
+    const perHall = fill ? TEST_FIN_PER_HALL : humans;
+    const used = new Set(D.occupants.map(o => o.matricNo.toUpperCase().replace(/[^A-Z0-9]/g, '')));
+    const snapshot = JSON.stringify({ final: f, judges: D.judges });
+    const finPw = TEST_FIN_PW, at = new Date().toISOString();
+    const occs = [], botIds = [], nominees = {};
+    for (const h of HALLS) {
+      nominees[h] = { ids: [], by: A.username + ' (test mode)', at };
+      for (let i = 1; i <= perHall; i++) {
+        let matricNo = `${code(h)}/TEST/${i}`;
+        if (used.has(matricNo.replace(/[^A-Z0-9]/g, ''))) matricNo = `${code(h)}/TEST/${i}X`;
+        const human = i <= humans;
+        const o = { id: uid('occ_'), fullName: human ? `Test ${h} ${i}` : `Computer ${h} ${i}`, matricNo, hall: h, room: 'Test', phone: '', email: '', department: 'Test account',
+          ...hashPassword(human ? finPw : crypto.randomBytes(12).toString('hex')), createdAt: at, test: true, tourSeen: '9.9' };
+        occs.push(o); nominees[h].ids.push(o.id); if (!human) botIds.push(o.id);
+      }
+    }
+    const judges = [1, 2, 3, 4].map(i => { const pw = TEST_JUDGE_PW; return { id: uid('jdg_'), name: `Test Judge ${i}`, username: `testjudge${i}`, ...hashPassword(pw), pwEnc: encPw(pw), createdAt: at, test: true }; });
+    // The test Final: the real question pool and title, test finalists, and (optionally) shorter rounds
+    const nf = Object.assign(blankFinal(), { title: 'TEST RUN: ' + (f.title || 'AngloMoz Grand Final'), pool: JSON.parse(JSON.stringify(f.pool || [])),
+      settings: short ? { rounds: JSON.parse(JSON.stringify(SHORT_ROUNDS)) } : JSON.parse(JSON.stringify(f.settings)), nominees, ready: {} });
+    D.final = nf; D.judges = judges; D.occupants.push(...occs);
+    // If the pool is not full yet, borrow generated questions for the test only (the real pool comes back unchanged)
+    const need = needed(), have = q => nf.pool.filter(x => (x.source === 'generated') === q).length;
+    const spare = FINAL_SUGGESTIONS.filter(s => !nf.pool.some(q => q.sourceId === s.id || normQ(q.text) === normQ(s.text)));
+    let k = 0;
+    while (have(false) < need.own && k < spare.length) { const s = spare[k++]; nf.pool.push({ ...s, id: uid('fq_'), sourceId: s.id, source: 'own', by: 'test mode', testFill: true }); }
+    while (have(true) < need.generated && k < spare.length) { const s = spare[k++]; nf.pool.push({ ...s, id: uid('fq_'), sourceId: s.id, source: 'generated', by: 'test mode', testFill: true }); }
+    // Still short on one kind? In the test copy only, count spare questions of the other kind as that kind
+    for (const [want, from] of [['own', 'generated'], ['generated', 'own']]) {
+      const isW = q => (q.source === 'generated') === (want === 'generated'), short = (want === 'own' ? need.own : need.generated) - nf.pool.filter(isW).length;
+      const surplus = nf.pool.filter(q => !isW(q)).length - (from === 'own' ? need.own : need.generated);
+      nf.pool.filter(q => !isW(q)).slice(0, Math.max(0, Math.min(short, surplus))).forEach(q => { q.source = want; q.testFill = true; });
+    }
+    D.finalTest = { startedAt: at, by: A.username, short, humans, computer: fill, snapshot, occupantIds: occs.map(o => o.id), botIds, finalistPassword: finPw };
+    botDue.clear();
+    log(A.username, `started TEST MODE: ${humans} test finalist(s) per hall for people, ${perHall - humans} played by the computer, 4 test judges.`);
+  }
+  function testEnd(A) {
+    const D = db(), T = D.finalTest;
+    if (!T) fail('Test mode is not on.');
+    const saved = JSON.parse(T.snapshot), ids = new Set(T.occupantIds);
+    D.final = saved.final; D.judges = saved.judges;
+    D.occupants = D.occupants.filter(o => !ids.has(o.id) && !o.test);
+    D.attempts = D.attempts.filter(a => !ids.has(a.occupantId));
+    D.finalTest = null; botDue.clear();
+    console.log(`[test mode] ${A.username} ended test mode; the real Final and judges were restored.`);
+  }
+  app.get('/api/admin/final/test', auth('admin'), (req, res) => res.json({ test: testInfo(req.admin) }));
+  app.post('/api/admin/final/test/start', auth('admin'), (req, res) => {
+    try { testStart(req.admin, req.body || {}); } catch (e) { return res.status(e.code || 500).json({ error: e.message }); }
+    saveDb(); res.json({ ok: true, test: testInfo(req.admin) });
+  });
+  app.post('/api/admin/final/test/end', auth('admin'), (req, res) => {
+    try { testEnd(req.admin); } catch (e) { return res.status(e.code || 500).json({ error: e.message }); }
+    saveDb(); res.json({ ok: true });
+  });
+
+  /* ---- computer-played test finalists (test mode only) ---- */
+  const botDue = new Map();
+  const isBot = id => { const T = db().finalTest; return !!T && T.botIds.includes(id); };
+  const hrand = str => crypto.createHash('md5').update(String(str)).digest().readUInt32BE(0) / 0x100000000;
+  function botChoice(pid, q) {
+    const skill = 0.5 + 0.35 * hrand('skill' + pid);
+    if (hrand('r' + pid + q.id) < skill) return q.answer;
+    const others = q.options.map((_, i) => i).filter(i => i !== q.answer);
+    return others[Math.floor(hrand('w' + pid + q.id) * others.length)];
+  }
+  function botTick() {
+    const f = F(), run = f.run, R = curRound(); if (f.status !== 'live' || !run || !R) return false;
+    const now = Date.now(), ts = new Date(now).toISOString(); let ch = false;
+    if (R.kind === 'board' && run.phase === 'pick') {
+      const ids = answerersOf(R, run.t), bots = ids.filter(isBot);
+      if (bots.length) {
+        const key = `pick:${f.startedAt}:${run.r}:${run.t}`;
+        // in the team round a person in that hall gets about 10 seconds to pick first
+        const wait = R.key === 'team' && ids.length > bots.length ? 10000 : 2500 + hrand(key) * 3000;
+        if (!botDue.has(key)) botDue.set(key, now + wait);
+        else if (now >= botDue.get(key)) {
+          const free = []; for (let n = 1; n <= R.board; n++) if (!R.picks[n]) free.push(n);
+          if (free.length) { const by = bots[Math.floor(hrand(key + 'b') * bots.length)]; doPick(R, free[crypto.randomInt(free.length)], nameOf(by), by); ch = true; }
+        }
+      }
+    }
+    if (R.kind === 'board' && run.phase === 'open' && now <= run.endsAt) {
+      const Q = boardQuestion(R, run.t), ans = R.answers[Q.id] || (R.answers[Q.id] = {});
+      for (const pid of answerersOf(R, run.t).filter(isBot)) {
+        if (ans[pid]) continue;
+        if (now - run.openedAt >= 1500 + hrand('a' + pid + Q.id) * Math.min(12000, R.seconds * 600)) { ans[pid] = { o: botChoice(pid, Q), ms: now - run.openedAt, at: ts }; ch = true; }
+      }
+      if (ch) lockIfAllAnswered();
+    }
+    if (R.kind === 'self' && run.phase === 'running') {
+      for (const pid of (R.players || []).filter(isBot)) {
+        const P = R.prog[pid]; if (!P || P.done) continue;
+        const q = selfCur(R, pid); if (!q) continue;
+        if (R.key === 'speed' && now > R.endsAt) continue;
+        const wait = R.key === 'speed' ? 2000 + hrand('s' + pid + q.id) * 3500 : 3000 + hrand('s' + pid + q.id) * Math.min(9000, R.seconds * 500);
+        if (now - P.qStart < wait) continue;
+        if (R.key === 'speed' && hrand('k' + pid + q.id) < 0.1) selfAdvance(R, pid, { o: null, skipped: true, ms: now - P.qStart, at: ts }, now);
+        else selfAdvance(R, pid, { o: botChoice(pid, q), ms: now - P.qStart, at: ts }, now);
+        ch = true;
+      }
+      if (ch) selfFinishIfDone(R);
+    }
+    if (ch) run.seq++;
+    return ch;
+  }
+
+  return { sweep, finalistIds, isTest: () => !!db().finalTest };
 }
 
 module.exports = { mountFinal, blankFinal, migrateFinal, FINALISTS_MIN, FINALISTS_MAX };

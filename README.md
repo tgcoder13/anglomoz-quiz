@@ -14,6 +14,14 @@ A quiz competition website with two portals:
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 2.5: Final test mode and judge passwords
+- **Test mode** (any admin, Final → Quizmaster → *Set up a test run*): rehearse the whole Final on the live site with 1-4 temporary test finalists per hall
+  (ANG/TEST/n, MOZ/TEST/n, password `test1234`; optional computer players) and 4 test judges (testjudge1-4, password `judge1234`). In test mode the Final starts once 1 test judge has logged in and 1 approval is enough.
+- The "What's new" tutorial is shown to admins only.
+  **End test** deletes every test account, answer and score and restores the real Final and judges exactly (they are saved in the `finalTest` meta field while the test runs).
+- **Judge passwords**: stored encrypted (AES-256-GCM, key derived from the site secret) next to the login hash; only the super admin can see them (*Show* button in Final → Judges).
+  Hall admins, judges and occupants never receive them. Judges created before 2.5: set a new password once to make it visible.
+
 ## What's new in version 2.4: new Final rounds and the dramatic reveal
 - **Normal round**: a **number board (1 to 30)**. Finalists take turns, alternating **Angola, Mozambique, Angola...**. The finalist whose turn it is taps a number on their phone and answers that question **alone**. Every pick shows straight away on the big screen, the admins' and the judges' screens. The quizmaster can also pick a number (or a random one) for a finalist with a phone problem.
 - **Team round**: the same board, but the **halls** take turns. Every member of the picking hall locks in their own answer; the hall scores the **average**.

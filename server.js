@@ -334,7 +334,7 @@ function drawQuestions(quiz, occupant) {
   return { order, subset, optionOrders };
 }
 function lexLess(a, b) { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return true; if (a[i] > b[i]) return false; } return false; }
-const occupantCanSee = (o, q) => q.published && (q.audience === 'both' || q.audience === o.hall);
+const occupantCanSee = (o, q) => !o.test && q.published && (q.audience === 'both' || q.audience === o.hall); // test-mode accounts never see real quizzes
 const adminCanSeeQuiz = (a, q) => a.hall === 'all' || q.audience === a.hall;
 const adminCanSeeOccupant = (a, o) => a.hall === 'all' || o.hall === a.hall;
 function correctionsAvailable(q, now = Date.now()) {
@@ -472,7 +472,7 @@ function hallRanking(hall) {
 }
 // Overall hall standings across all published quizzes that count towards standings
 function hallStandings() {
-  const st = HALLS.map(h => ({ hall: h, occupants: db.occupants.filter(o => o.hall === h).length, points: 0, participants: 0, possible: 0 }));
+  const st = HALLS.map(h => ({ hall: h, occupants: db.occupants.filter(o => o.hall === h && !o.test).length, points: 0, participants: 0, possible: 0 }));
   for (const q of db.quizzes.filter(q => q.published && q.showLeaderboard)) {
     for (const a of db.attempts.filter(a => a.quizId === q.id && a.submittedAt)) {
       const o = db.occupants.find(x => x.id === a.occupantId);
@@ -789,7 +789,7 @@ app.get('/api/admin/stats', auth('admin'), (req, res) => {
   const A = req.admin;
   const quizzes = db.quizzes.filter(q => adminCanSeeQuiz(A, q));
   const qids = new Set(quizzes.map(q => q.id));
-  const occupants = db.occupants.filter(o => adminCanSeeOccupant(A, o));
+  const occupants = db.occupants.filter(o => !o.test && adminCanSeeOccupant(A, o));
   const attempts = db.attempts.filter(a => qids.has(a.quizId));
   res.json({
     suggestions: suggestionsFor(A).fresh, removedCount: db.removed.filter(r => A.hall === 'all' || r.hall === A.hall).length,
@@ -927,7 +927,7 @@ app.delete('/api/admin/attempts/:id', auth('admin'), (req, res) => {
 
 app.get('/api/admin/occupants', auth('admin'), (req, res) => {
   res.json({
-    occupants: db.occupants.filter(o => adminCanSeeOccupant(req.admin, o)).map(o => {
+    occupants: db.occupants.filter(o => !o.test && adminCanSeeOccupant(req.admin, o)).map(o => {
       const done = db.attempts.filter(a => a.occupantId === o.id && a.submittedAt);
       const dup = db.occupants.filter(x => x.id !== o.id && (
         normName(x.fullName) === normName(o.fullName) ||

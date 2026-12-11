@@ -891,3 +891,9 @@ body.screen-mode .stripe,body.screen-mode footer{display:none}
 .fs-clock[data-mmss]{border-radius:46px;min-width:110px;padding:0 10px;font-size:1.9rem}
 @media(max-width:600px){.fs-clock[data-mmss]{min-width:88px;height:56px;font-size:1.35rem}}
 .fx-card img{display:block;margin:14px auto 8px}
+/* v2.5 test mode */
+.fs-testbar{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:#3b2a05;border:2px solid #FCD116;color:#FCD116;font-weight:800;text-align:center;letter-spacing:.3px}
+.test-card{margin:14px 0 0;border:2px solid #FCD116;background:#1d1a0c}
+.test-card.off{border:1px dashed #71717a;background:#15161a}
+.badge.test{background:#FCD116;color:#111;border-color:#FCD116}
+.test-card table td,.test-card table th{padding:6px 8px;font-size:.85rem}
