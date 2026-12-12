@@ -1,6 +1,8 @@
 /* The Grand Final: the shared live stage.
-   Every device (finalists, judges, admins, the big screen and the home page) polls the same state
-   and draws it with these helpers, so everyone sees the same round, board and question at the same time.
+   Every device (finalists, judges, admins, the big screen and the home page) gets the same state and draws it with
+   these helpers, so everyone sees the same round, board and question at the same time. The server PUSHES a signal the
+   moment anything changes (Server-Sent Events), so screens update instantly without anyone refreshing; a slower poll
+   stays on as a safety net, and coming back to the tab or reconnecting to the network updates at once.
    It also plays the end-of-Final reveal (5th place down to 1st) on every screen at the same moment. */
 (function () {
   const PHASE_LABEL = { intro: 'Round starting', pick: 'Picking a number', shown: 'Get ready', open: 'Answer now', locked: 'Time is up', reveal: 'Answer revealed', running: 'In progress', summary: 'Round complete', ceremony: 'The reveal' };
@@ -96,13 +98,16 @@
     const q = st.question, ph = st.run.phase, me = st.me || {}, R = st.round, c = st.board && st.board.current;
     const canAnswer = opts.onAnswer && me.canAnswer;
     const myPick = me.answer ? me.answer.o : null;
-    const clock = ph === 'open' ? `<div class="fs-clock" data-ends="${st.run.endsAt}" data-total="${R.seconds}">${Math.max(0, Math.ceil((st.run.endsAt - st.serverNow) / 1000))}</div>`
+    const ru = ph === 'open' && q.readUntil && q.readUntil > serverNow() ? q.readUntil : 0; // 5 seconds to read before the countdown
+    const clock = ph === 'open' ? `<div class="fs-clock" data-ends="${st.run.endsAt}" data-total="${R.seconds}" ${q.readUntil ? `data-start="${q.readUntil}"` : ''}>${ru ? R.seconds : Math.max(0, Math.ceil((st.run.endsAt - st.serverNow) / 1000))}</div>`
       : `<div class="fs-clock idle">${ph === 'shown' ? R.seconds + 's' : ph === 'locked' ? 'Time up' : 'Answer'}</div>`;
+    if (q.hidden) return `<div class="fs-q shown"><div class="fs-qhead"><div><div class="fs-phase shown">Number ${q.num} picked</div><div class="dim small">${esc(R.name)}${q.subject ? ' &middot; ' + esc(q.subject) : ''}</div><div class="small" style="margin-top:4px">${whoLine(c, R)}</div></div>${clock}</div>
+      <div class="fs-hiddenq"><div class="big">${q.num}</div><div>The question appears when a judge starts the timer.<br>You will get <b>5 seconds to read</b> it, then <b>${R.seconds} seconds</b> to answer.</div></div></div>`;
     const opt = (o, i) => {
       let cls = '';
       if (q.answer !== null && q.answer !== undefined && (ph === 'reveal' || opts.priv)) cls = i === q.answer ? (ph === 'reveal' ? 'right' : 'key') : '';
       if (myPick === i) cls += ph === 'reveal' && i !== q.answer ? ' wrong mine' : ' mine';
-      return `<button class="fs-opt ${cls}" ${canAnswer ? `data-opt="${i}" data-q="${q.id}"` : 'disabled'}><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`;
+      return `<button class="fs-opt ${cls}" ${canAnswer ? `data-opt="${i}" data-q="${q.id}"${ru ? ` disabled data-enable-at="${ru}"` : ''}` : 'disabled'}><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`;
     };
     let note = '';
     if (me.player) {
@@ -110,13 +115,14 @@
       else if (me.answer && me.answer.left) note = 'You left the Final page, so this question was forfeited.';
       else if (me.answer && ph !== 'reveal') note = `Your answer <b>${letter(me.answer.o)}</b> is locked in.`;
       else if (ph === 'shown') note = 'Read the question. You can answer when the timer starts.';
-      else if (ph === 'open' && !me.answer) note = '<b>Tap your answer now.</b> You cannot change it after tapping.';
+      else if (ph === 'open' && !me.answer) note = ru ? 'Read the question. The countdown starts in a moment.' : '<b>Tap your answer now.</b> You cannot change it after tapping.';
       else if (ph === 'locked' && !me.answer) note = 'Time is up. No answer was recorded for you.';
       else if (ph === 'reveal') note = myPick === null || myPick === undefined ? 'No answer from you this time.' : myPick === q.answer ? '<b>Correct!</b>' : 'Not this time.';
     }
     return `<div class="fs-q ${ph}">
       <div class="fs-qhead"><div><div class="fs-phase ${ph}">${phaseLabel(st)}</div><div class="dim small">${esc(R.name)} &middot; Number ${q.num}${q.subject ? ' &middot; ' + esc(q.subject) : ''}${opts.priv && q.source ? ' &middot; ' + (q.source === 'generated' ? 'generated' : 'own') + ' question' : ''}</div><div class="small" style="margin-top:4px">${whoLine(c, R)}</div></div>${clock}</div>
       ${ph === 'open' ? `<div class="fs-bar"><div data-bar="${st.run.endsAt}" data-total="${R.seconds}" style="width:100%"></div></div>` : ''}
+      ${ru ? `<div class="fs-read" data-until="${ru}"><span>Get ready</span><b>${Math.ceil((ru - serverNow()) / 1000)}</b><span>seconds to read</span></div>` : ''}
       <div class="fs-qtext">${esc(q.text)}</div>
       <div class="fs-opts">${q.options.map(opt).join('')}</div>
       ${note ? `<div class="fs-note">${note}</div>` : ''}
@@ -129,17 +135,20 @@
   function selfMine(st) {
     const s = st.me.self, R = st.round;
     if (s.done || !s.q) return `<div class="fs-intro"><div class="fs-phase reveal">Finished</div><h2>Well done!</h2><p class="muted">You have answered all your questions in the ${esc(R.name)}. ${R.key === 'final' ? 'The judges will end the quiz when all 4 finalists have finished, then reveal the places.' : 'Wait for the others and the results.'}</p></div>`;
+    const gap = R.key === 'final' && s.qStart && s.qStart > serverNow() ? s.qStart : 0; // dramatic pause after the last locked answer
     const clock = R.key === 'speed' ? `<div class="fs-clock" data-ends="${s.endsAt}" data-total="${R.total}" data-mmss="1">${mmss(Math.max(0, Math.ceil((s.endsAt - st.serverNow) / 1000)))}</div>`
-      : `<div class="fs-clock" data-ends="${s.qEndsAt}" data-total="${R.seconds}">${Math.max(0, Math.ceil((s.qEndsAt - st.serverNow) / 1000))}</div>`;
+      : `<div class="fs-clock tense" data-ends="${s.qEndsAt}" data-total="${R.seconds}" data-start="${s.qStart || 0}">${gap ? R.seconds : Math.max(0, Math.ceil((s.qEndsAt - st.serverNow) / 1000))}</div>`;
     const bar = R.key === 'speed' ? `<div class="fs-bar"><div data-bar="${s.endsAt}" data-total="${R.total}" style="width:100%"></div></div>` : `<div class="fs-bar"><div data-bar="${s.qEndsAt}" data-total="${R.seconds}" style="width:100%"></div></div>`;
-    return `<div class="fs-q open fs-selfq">
+    return `<div class="fs-q open fs-selfq ${R.key === 'final' ? 'fs-final-q' : ''}">
       <div class="fs-qhead"><div><div class="fs-phase open">${R.key === 'speed' ? 'Speed round' : 'Final stage'}</div><div class="dim small">Question ${s.q.n} of ${s.count}${s.q.subject ? ' &middot; ' + esc(s.q.subject) : ''}${R.key === 'speed' && s.skips ? ` &middot; skipped ${s.skips}` : ''}</div></div>${clock}</div>
       ${bar}
       <div class="fs-dotsline">${Array.from({ length: s.count }, (_, i) => `<i class="${i < s.i ? 'done' : i === s.i ? 'cur' : ''}"></i>`).join('')}</div>
       <div class="fs-qtext">${esc(s.q.text)}</div>
-      <div class="fs-opts">${s.q.options.map((o, i) => `<button class="fs-opt" data-sopt="${i}" data-q="${s.q.id}"><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`).join('')}</div>
+      ${gap ? `<div class="fs-gap" data-until="${gap}"><div class="stamp">${s.i ? 'LOCKED IN' : 'GET READY'}</div><div class="small">Question ${s.q.n} of ${s.count} in <b>${Math.ceil((gap - serverNow()) / 1000)}</b></div></div>` : ''}
+      <div class="fs-opts ${gap ? 'veiled' : ''}">${s.q.options.map((o, i) => `<button class="fs-opt" data-sopt="${i}" data-q="${s.q.id}" ${gap ? `disabled data-enable-at="${gap}"` : ''}><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`).join('')}</div>
+      ${R.key === 'final' ? `<div class="fs-sure" hidden><div><b>Lock in <span data-sure-l></span>?</b><div class="small">You cannot change it after this.</div></div><div class="row" style="gap:8px"><button class="btn ghost" data-sure-no>Change</button><button class="btn primary lg" data-sure-yes>Yes, lock it in</button></div></div>` : ''}
       ${s.canSkip ? `<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" data-skip="${s.q.id}">Skip this question &rarr;</button></div>` : ''}
-      <div class="dim small" style="margin-top:10px">${R.key === 'speed' ? 'Tap an answer to move straight to the next question. Skipped questions do not come back.' : `${R.seconds} seconds per question. If time runs out, the next question appears.`}</div>
+      <div class="dim small" style="margin-top:10px">${R.key === 'speed' ? 'Tap an answer to move straight to the next question. Skipped questions do not come back.' : `${R.seconds} seconds per question. Tap an answer, then confirm it. If time runs out, the next question appears.`}</div>
     </div>`;
   }
   function selfBoard(st, opts) {
@@ -157,7 +166,7 @@
           <div class="fs-pbar"><div style="width:${pct}%"></div></div></div>`;
       }).join('')}</div>
       ${ph === 'locked' && R.key === 'final' ? endQuizLine(st) : ''}
-      ${ph === 'locked' && R.key === 'speed' ? '<p class="dim small center" style="margin-top:12px">Time is up. The quizmaster will reveal the results.</p>' : ''}
+      ${ph === 'locked' && R.key === 'speed' ? '<p class="dim small center" style="margin-top:12px">Time is up. The judges will reveal the results.</p>' : ''}
       ${R.key === 'final' && ph === 'running' ? '<p class="dim small center" style="margin-top:12px">Scores stay secret. When all 4 have finished, the judges end the quiz and reveal the places from 5th to 1st.</p>' : ''}
     </div>`;
   }
@@ -191,7 +200,7 @@
       <p class="muted" style="max-width:640px;margin:0 auto">${esc(R.desc)}</p>
       <div class="fs-facts">${facts.map(f => `<span>${f}</span>`).join('')}</div>
       ${R.key === 'final' && st.knockout ? `<div class="fs-facts" style="margin-top:14px">${st.knockout.advance.map(p => `<span><b>${esc(p.name)}</b> ${HALL_SHORT[p.hall]}</span>`).join('')}</div>` : ''}
-      <p class="dim small" style="margin-top:14px">${R.kind === 'board' ? 'The quizmaster will call the first turn shortly.' : 'The quizmaster will start the round for everyone at the same moment.'}</p>
+      <p class="dim small" style="margin-top:14px">${R.kind === 'board' ? 'The judges will call the first turn shortly.' : 'The judges will start the round for everyone at the same moment.'}</p>
     </div>`;
   }
   function approvalLine(n, st, names) {
@@ -241,6 +250,7 @@
       <div class="fs-phase ${ended ? 'reveal' : 'intro'}">${ended ? 'Final results' : 'The reveal'}</div>
       <h2>${ended && champ ? `${esc(champ.name)} wins it for ${esc(champ.hall)} Hall!` : 'From 5th place to the champion'}</h2>
       ${champ ? `<div class="final-champ ${champ.hall}">${esc(champ.hall)} Hall wins the ${esc(st.title)}!</div>` : `<p class="muted">${next ? `Next: <b>${PLACE[next - 1]} place</b>. The judges reveal each place in turn.` : ''}</p>`}
+      ${ended ? `<div class="fs-official ${st.official ? 'ok' : ''}">${st.official ? 'OFFICIAL RESULT &middot; confirmed by both halls' : `Waiting for the exco of both halls to confirm the result${st.confirm ? ` (${['Angola', 'Mozambique'].filter(h => st.confirm[h]).length} of 2 so far)` : ''}`}</div>` : ''}
       <div class="fs-places">${tiles}</div>
       <p class="dim small" style="margin-top:10px">1st to 4th: the final stage (correct answers out of ${c.places.find(p => p.stage === 'final' && !p.hidden) ? c.places.find(p => p.stage === 'final' && !p.hidden).of : 10}). 5th: the best finalist knocked out, by points.${st.announcedAt ? ' &middot; ' + esc(fmtDate(st.announcedAt)) : ''}</p>
       <div class="row" style="justify-content:center;margin-top:8px"><button class="btn ghost sm" data-sound>${Sound.on() ? 'Sound: on' : 'Sound: off'}</button></div>
@@ -278,7 +288,14 @@
       chord.forEach((f, i) => tone(t + 0.05 + i * (big ? 0.12 : 0.04), f, big ? 2.4 : 1.2, 0.12));
       if (big) [783.99, 1046.5, 1318.5].forEach((f, i) => tone(t + 0.9 + i * 0.18, f, 1.6, 0.1));
     }
-    return { on, set: v => { localStorage.setItem('amz_sound', v ? '1' : '0'); if (v) unlock(); }, roll, hit, unlock };
+    // A heartbeat thump for the last seconds of a final-stage question
+    function beat(fast) {
+      if (!on() || !ctx || ctx.state !== 'running') return;
+      const t = ctx.currentTime;
+      tone(t, fast ? 70 : 58, 0.18, 0.5, 'sine'); tone(t + 0.16, fast ? 62 : 52, 0.16, 0.35, 'sine');
+      if (fast) tone(t, 1400, 0.05, 0.05, 'square');
+    }
+    return { on, set: v => { localStorage.setItem('amz_sound', v ? '1' : '0'); if (v) unlock(); }, roll, hit, unlock, beat };
   })();
   let lastFx = null;
   function revealFx(st) {
@@ -351,7 +368,7 @@
     else if (ph === 'intro') main = roundIntro(st);
     else if (R && R.kind === 'board') main = st.question ? questionPanel(st, opts) + '<div style="height:16px"></div>' + boardView(st, opts, true) : boardView(st, opts);
     else if (R && R.kind === 'self') main = opts.onAnswer && st.me && st.me.self && ph === 'running' ? selfMine(st) : selfBoard(st, opts);
-    else main = '<div class="fs-intro"><p class="muted">Waiting for the quizmaster.</p></div>';
+    else main = '<div class="fs-intro"><p class="muted">Waiting for the judges.</p></div>';
     if (R && R.key === 'final' && ph === 'locked' && !(opts.onAnswer && st.me && st.me.self && !st.me.self.done)) main = selfBoard(st, opts);
     // A finalist answering in a self-paced round gets a focused screen (no scoreboard to distract)
     if (opts.onAnswer && st.me && st.me.self && !st.me.self.done && ph === 'running') return `${roundStrip(st)}<div class="fs-stage card">${main}</div>`;
@@ -369,12 +386,27 @@
   }
 
   /* Clock: one ticker updates every countdown on the page using the server's time */
+  let lastBeat = -1;
   function tick() {
     const now = serverNow();
     document.querySelectorAll('.fs-clock[data-ends]').forEach(el => {
-      const left = Math.max(0, Math.ceil((+el.dataset.ends - now) / 1000));
-      el.textContent = el.dataset.mmss ? mmss(left) : left; el.classList.toggle('warn', left <= 5);
+      const start = +el.dataset.start || 0, waiting = start && now < start;
+      const left = waiting ? +el.dataset.total : Math.max(0, Math.ceil((+el.dataset.ends - now) / 1000));
+      el.textContent = el.dataset.mmss ? mmss(left) : left; el.classList.toggle('warn', !waiting && left <= 5); el.classList.toggle('waiting', !!waiting);
+      // Final stage pressure: the last 10 seconds pulse red and tick, the last 5 shake
+      if (el.classList.contains('tense')) {
+        const hot = !waiting && left > 0 && left <= 10, q = el.closest('.fs-q');
+        el.classList.toggle('hot', hot);
+        if (q) { q.classList.toggle('pressure', hot); q.classList.toggle('shake', hot && left <= 5); }
+        if (hot && left !== lastBeat) { lastBeat = left; Sound.beat(left <= 5); }
+      }
     });
+    document.querySelectorAll('[data-until]').forEach(el => {
+      const left = Math.ceil((+el.dataset.until - now) / 1000), b = el.querySelector('b');
+      if (left <= 0) { el.remove(); document.querySelectorAll('.fs-opts.veiled').forEach(o => o.classList.remove('veiled')); return; }
+      if (b) b.textContent = left;
+    });
+    document.querySelectorAll('[data-enable-at]').forEach(el => { if (now >= +el.dataset.enableAt) { el.disabled = false; el.removeAttribute('data-enable-at'); } });
     document.querySelectorAll('[data-bar]').forEach(el => { el.style.width = Math.max(0, Math.min(100, ((+el.dataset.bar - now) / (+el.dataset.total * 1000)) * 100)) + '%'; });
   }
   setInterval(tick, 200);
@@ -383,15 +415,37 @@
     Sound.set(!Sound.on()); b.textContent = Sound.on() ? 'Sound: on' : 'Sound: off';
   });
 
-  /* Poll a state URL and redraw only when something changed.
+  /* Live push: one connection per page. Every change on the server fires a signal and each mounted screen
+     fetches its own view at once. Also refresh when the tab comes back, the network returns or the window gets focus. */
+  const subs = new Set();
+  let es = null, esOk = false;
+  const fire = () => subs.forEach(fn => { try { fn(); } catch {} });
+  function connect() {
+    if (es || !window.EventSource) return;
+    try {
+      es = new EventSource('/api/final/stream');
+      es.onopen = () => { esOk = true; };
+      es.onmessage = fire;
+      es.onerror = () => { esOk = false; }; // the browser reconnects by itself
+    } catch { es = null; }
+  }
+  const wake = () => { if (!document.hidden) fire(); };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('focus', wake);
+  function subscribe(fn) { subs.add(fn); connect(); return () => subs.delete(fn); }
+
+  /* Fetch a state URL and redraw only when something changed.
      cfg: { el, fetch: () => Promise<state>, interval, render(st) => html, key(st), after(st, changed), onError(e) } */
   function mount(cfg) {
-    let stopped = false, last = '', timer = null, busy = false, lastState = null, gen = 0;
+    let stopped = false, last = '', timer = null, busy = false, again = false, lastState = null, gen = 0, flip = 0;
+    const draw = st => { cfg.el.innerHTML = cfg.render(st); tick(); };
     const run = async () => {
-      if (stopped || busy) return;
+      if (stopped) return;
+      if (busy) { again = true; return; }
       const g = gen;
       if (!cfg.el.isConnected) return stop();
-      busy = true;
+      busy = true; clearTimeout(timer);
       try {
         const st = await cfg.fetch();
         if (stopped || !cfg.el.isConnected || g !== gen) return;
@@ -399,15 +453,25 @@
         const { serverNow: _s, ...rest } = st, key = (cfg.key && cfg.key(st)) || JSON.stringify(rest);
         lastState = st;
         const changed = key !== last;
-        if (changed) { last = key; cfg.el.innerHTML = cfg.render(st); tick(); }
+        if (changed) { last = key; draw(st); }
         revealFx(st);
         cfg.after && cfg.after(st, changed);
+        // redraw by itself when a read-time / pause ends (no server change happens at that moment)
+        const q = st.question, s2 = st.me && st.me.self, until = Math.max(q && q.readUntil || 0, s2 && s2.qStart || 0);
+        clearTimeout(flip);
+        if (until > serverNow()) flip = setTimeout(() => { if (!stopped && lastState === st) { last = ''; draw(st); cfg.after && cfg.after(st, true); } }, until - serverNow() + 60);
       } catch (e) { cfg.onError && cfg.onError(e); }
-      finally { if (g === gen) { busy = false; if (!stopped) timer = setTimeout(run, cfg.interval || 1500); } }
+      finally {
+        if (g === gen) {
+          busy = false;
+          if (!stopped) { if (again) { again = false; run(); } else timer = setTimeout(run, esOk ? Math.max(cfg.interval || 1500, 4000) : (cfg.interval || 1500)); }
+        }
+      }
     };
-    const stop = () => { stopped = true; clearTimeout(timer); };
+    const unsub = subscribe(run);
+    const stop = () => { stopped = true; clearTimeout(timer); clearTimeout(flip); unsub(); };
     run();
-    return { stop, refresh: () => { last = ''; gen++; clearTimeout(timer); busy = false; run(); }, state: () => lastState };
+    return { stop, refresh: () => { gen++; clearTimeout(timer); busy = false; again = false; run(); }, rerender: () => { last = ''; if (lastState) draw(lastState); }, state: () => lastState };
   }
-  window.FinalStage = { html, hallBoard, breakdown, adjustments, playerList, mount, focusKey, PHASE_LABEL, phaseLabel, num, mmss, PLACE, Sound };
+  window.FinalStage = { html, hallBoard, breakdown, adjustments, playerList, mount, subscribe, focusKey, PHASE_LABEL, phaseLabel, num, mmss, PLACE, Sound };
 })();

@@ -1,4 +1,4 @@
-/* v2.4 Judges' page: live view of the Final, point adjustments with a reason, and approvals.
+/* Judges' page: the judges RUN the Final (start, timer, reveal and next-round buttons), see everything live, adjust points with a reason, approve rounds and reveal the places.
    Reached from the Admin login page ("Judge login"). */
 (function () {
 const TK = 'anglomoz_judge_token';
@@ -52,7 +52,8 @@ function renderPanel() {
     <div class="judge-grid">
       <div id="jStage"><div class="loading"><span class="spinner"></span></div></div>
       <div class="judge-side">
-        <div class="card" id="jApprove"></div>
+        <div id="jQm"></div>
+        <div class="card" id="jApprove" style="margin-top:14px"></div>
         <div class="card" style="margin-top:14px"><h3 style="margin-top:0">Adjust points</h3>
           <p class="muted small" style="margin-top:0">For disputes, oral answers or penalties. Every change is shown to everyone with your name and reason. It resets the approvals for that round, so the judges approve again.</p>
           <div class="field"><label>Who</label><select id="aWho"></select></div>
@@ -64,18 +65,28 @@ function renderPanel() {
         </div>
       </div>
     </div></div>`;
-  let lastWho = '', lastRounds = '';
+  let lastWho = '', lastRounds = '', seq = null, acting = false;
+  const qmWho = { role: 'judge' };
+  const act = async (action, extra = {}) => {
+    if (acting) return; acting = true;
+    try { await call('POST', '/api/judge/final/control', { action, seq, ...extra }); }
+    catch (e) { toast(e.message, 'error', 6000); }
+    acting = false; mount && mount.refresh();
+  };
   mount = FinalStage.mount({
-    el: $('#jStage'), interval: 1200,
+    el: $('#jStage'), interval: 1500,
     fetch: () => call('GET', '/api/judge/final'),
     render: st => FinalStage.html(st, { priv: true }),
     after: (st, changed) => {
+      seq = st.run ? st.run.seq : null;
       if (!changed) return;
       $('#jTitle').textContent = st.title;
+      $('#jQm').innerHTML = Quizmaster.html(st, qmWho);
+      Quizmaster.bind($('#jQm'), st, qmWho, { act, call, refresh: () => mount && mount.refresh() });
       // approvals
       const ph = st.run && st.run.phase;
       let ap;
-      if (st.status === 'setup') ap = `<h3 style="margin-top:0">Waiting for the Final</h3><p class="muted small">This page updates by itself. When the quizmaster starts, you will see every question, every finalist's answer and the scores live.</p>`;
+      if (st.status === 'setup') ap = `<h3 style="margin-top:0">Before the start</h3><p class="muted small">This page updates by itself. You and the other judges run the Final: when every item in the checklist is ticked, any judge can press <b>Start the Final</b>. You will then see every question, every finalist's answer and the scores live.</p>`;
       else if (st.status === 'ended') ap = `<h3 style="margin-top:0">The winner has been announced</h3><p class="muted small">${st.champion === 'tie' ? 'The Final ended in a tie.' : esc(st.champion) + ' Hall won.'} Thank you for judging.</p>`;
       else if (ph === 'summary') {
         const rr = st.rounds[st.run.r];
@@ -93,8 +104,8 @@ function renderPanel() {
           <div class="jrev">${c.places.slice().reverse().map(p => `<div class="jrev-row ${p.place > nextPlace ? 'done' : p.place === nextPlace ? 'next' : ''}"><b>${FinalStage.PLACE[p.place - 1]}</b><span>${esc(p.name)} <span class="dim small">${esc(p.hall)}</span></span><span class="small">${p.stage === 'final' ? `${p.correct}/${p.of}` : `${FinalStage.num(p.score)} pts`}</span></div>`).join('')}</div>
           <button class="btn primary lg block" id="apReveal" data-next="${k + 1}" ${wait > 0 ? `data-wait="${wait}"` : ''}>Reveal ${FinalStage.PLACE[nextPlace - 1]} place${nextPlace === 1 ? ' (the champion)' : ''}</button>`;
       } else if (st.round && st.round.key === 'knockout') {
-        ap = `<h3 style="margin-top:0">Knockout</h3><p class="muted small">No questions in this round. The scores from the earlier rounds are added together and the top ${st.keepPerHall} finalists of each hall go through. You can see their points on the left; everyone else only sees the names. Approve when the quizmaster ends the round.</p>`;
-      } else ap = `<h3 style="margin-top:0">Round in progress</h3><p class="muted small">You can approve ${st.round ? esc(st.round.name) : 'the round'} when the quizmaster ends it.</p>`;
+        ap = `<h3 style="margin-top:0">Knockout</h3><p class="muted small">No questions in this round. The scores from the earlier rounds are added together and the top ${st.keepPerHall} finalists of each hall go through. You can see their points on the left; everyone else only sees the names. Approve when a judge ends the round.</p>`;
+      } else ap = `<h3 style="margin-top:0">Round in progress</h3><p class="muted small">Use the buttons above to move the Final on. Any judge can press them. You can approve ${st.round ? esc(st.round.name) : 'the round'} when it ends.</p>`;
       $('#jApprove').innerHTML = ap;
       if ($('#apRound')) $('#apRound').onclick = async e => { try { await call('POST', '/api/judge/final/approve', { stage: 'round', r: +e.target.dataset.r }); toast('Approved.', 'success'); } catch (er) { toast(er.message, 'error'); } mount.refresh(); };
       if ($('#apEnd')) $('#apEnd').onclick = async () => { if (!(await confirmBox('End the quiz?', 'When enough judges press End quiz, the places are fixed and cannot be changed. The reveal then starts.', { okText: 'End quiz' }))) return; try { await call('POST', '/api/judge/final/approve', { stage: 'endquiz' }); toast('You pressed End quiz.', 'success'); } catch (er) { toast(er.message, 'error', 5000); } mount.refresh(); };

@@ -7,15 +7,31 @@ A quiz competition website with two portals:
 |---|---|---|
 | Home / Hall standings | `/` | Everyone |
 | **Occupant Portal** | `/#/occupant` (or `/occupant`) | Hall occupants sign up, take quizzes, see results and leaderboards |
-| **Admin Portal** | `/#/admin` (or `/admin`) | Organisers upload and schedule quizzes, view results, manage occupants, run the Final as quizmaster |
-| Judges | `/judge` | The 4 Final judges: live view, point adjustments, approvals |
+| **Admin Portal** | `/#/admin` (or `/admin`) | Organisers upload and schedule quizzes, view results, manage occupants, nominate finalists, confirm the Final result |
+| Judges | `/judge` | The 4 Final judges **run the Final**: start, timer, reveal, next round, point adjustments, approvals |
 | Final big screen | `/final` | Projector view of the live Final (no login) |
 
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 2.7: the judges run the Final, live sync, more pressure
+- **Judges run the day.** Any judge can press every Final button on `/judge` (start the Final, next turn, pick for a finalist, start timer,
+  reveal, end round, next round). `POST /api/judge/final/control`. Hall admins only nominate, press Ready, watch and confirm;
+  their control requests get 403. The super admin keeps the same buttons as a backup (`/api/admin/final/control`), but nothing needs him.
+  Every control carries the run `seq`, so two judges pressing at once cannot skip a step (the second gets "already moved on").
+- **Timing.** Default 45 s per question (old 30 s settings move to 45 once). Normal and Team rounds: the question stays hidden until
+  a judge starts the timer, then everyone gets **5 s to read** (answers refused, buttons disabled) before the countdown. Speed round: no pause.
+- **Final stage drama.** Tap an answer, then **"Yes, lock it in"**. The last 10 s pulse red with a heartbeat sound, the last 5 shake,
+  and a 2 s "LOCKED IN" pause comes between questions (enforced on the server).
+- **Exco confirm.** After the reveal both hall admins press **Confirm the result** (Final → Live). When both have confirmed, every screen
+  shows *OFFICIAL RESULT*. The super admin can confirm for a hall as a backup. Starting or resetting the Final clears it.
+- **Live sync.** `GET /api/final/stream` (Server-Sent Events) pushes a signal whenever the Final changes, and every open screen
+  (phones, judges, admins, big screen, home page, occupant dashboard card) refetches within about 0.1 s. Screens also refresh when the tab comes back or the
+  network returns, and a slow poll stays on as a safety net. Nobody needs to press refresh.
+- Admin tab renamed **Final → Live**. Old backups, screenshots and the `tools/` folder were removed.
+
 ## What's new in version 2.5: Final test mode and judge passwords
-- **Test mode** (any admin, Final → Quizmaster → *Set up a test run*): rehearse the whole Final on the live site with 1-4 temporary test finalists per hall
+- **Test mode** (any admin, Final → Live → *Set up a test run*): rehearse the whole Final on the live site with 1-4 temporary test finalists per hall
   (ANG/TEST/n, MOZ/TEST/n, password `test1234`; optional computer players) and 4 test judges (testjudge1-4, password `judge1234`). In test mode the Final starts once 1 test judge has logged in and 1 approval is enough.
 - The "What's new" tutorial is shown to admins only.
   **End test** deletes every test account, answer and score and restores the real Final and judges exactly (they are saved in the `finalTest` meta field while the test runs).
@@ -35,7 +51,7 @@ so it works inside embedded previews and on slow hostel networks.
 ## What's new in version 2.3: the live, multi-round Grand Final
 - **No emoji** anywhere on the site. Medals are shown as 1st to 5th, and badges use short text labels.
 - **3 to 5 rounds**, chosen in *Final → Rounds*: Normal, Team (each finalist answers alone; the hall gets the team average), Individual speed (faster correct answers earn a bonus), Knockout (the lowest scorers are knocked out until 4 remain, then the 4 do a speed run and the best of them is the Final champion), and a Tie-breaker that is only played if the halls are level.
-- **Quizmaster sync**: an admin runs *Final → Quizmaster*: **Start the Final**, then **Show question**, **Start timer**, **Reveal answer**, **End round**, **Next round**. Finalists' phones, judges, admins, the home page and the projector page (`/final`, no login) all follow at the same moment. Finalists tap one answer before the timer ends.
+- **Quizmaster sync**: an admin runs *Final → Live*: **Start the Final**, then **Show question**, **Start timer**, **Reveal answer**, **End round**, **Next round**. Finalists' phones, judges, admins, the home page and the projector page (`/final`, no login) all follow at the same moment. Finalists tap one answer before the timer ends.
 - **Question pool of 100 to 150** with pages, search and filters, and **Remove questions** buttons (all, generated, own, or seen). The Final uses **60% own questions** (written, uploaded or pasted by the admins) and **40% generated** ones. A question that any finalist already answered in an earlier quiz is **never used**.
 - **4 judges** (added by Twingod in *Final → Judges*, log in at `/judge` or with *Judge login* on the Admin page). Judges see every answer live, can **add or remove points with a written reason** (shown to everyone), and must approve each round. The next round only starts, and the winner is only announced, after **at least 3 of the 4 judges approve**.
 - Server: `final.js` (engine and routes), judges in `db.judges`. An older v2.2 Final is converted automatically; finalists and the pool are kept.
@@ -43,7 +59,7 @@ so it works inside embedded previews and on slow hostel networks.
 ## What's new in version 2.2: the Grand Final
 - **Final** (admin) and a **Final card** at the top of the occupant's *My Quizzes*, plus a live **Final page** and a Final box on the public home page.
 - Each hall admin nominates **4 or 5** finalists from their highest scorers; occupants see if they qualified.
-- One shared Final question pool: 80 built-in Nigeria-focused suggestions — well-known facts and 2024–2026 current affairs (`final-questions.js`, Art/Education/Science/Mathematics; regenerate it with `python3 tools/build-final-questions.py`), the question bank, or new questions.
+- One shared Final question pool: 80 built-in Nigeria-focused suggestions — well-known facts and 2024–2026 current affairs (`final-questions.js`, Art/Education/Science/Mathematics), the question bank, or new questions.
 - Both halls click “ready”, then an admin starts it: the same questions for every finalist (shuffled), one shared countdown, strict anti-cheat.
 - Live scoreboard (progress live, scores on submit); hall score = average of its finalists; champion hall crowned; corrections after the end.
 - Every password box has a Show/Hide button (added automatically by `public/js/common.js`).

@@ -1,6 +1,6 @@
 /* "What's new" tutorial: a popup that walks through each new feature one slide at a time. */
 (function () {
-  const VERSION = '2.5', OCC_VERSION = '2.4'; // occupants have nothing new in 2.5, so their tour is not shown again
+  const VERSION = '2.7', OCC_VERSION = '2.4'; // occupants have nothing new in 2.5, so their tour is not shown again
   const phone = (title, rows) => `<div class="t-phone"><div class="t-phone-h">${title}</div>${rows.map(r => `<div class="t-row">${r}</div>`).join('')}</div>`;
   const cells = picked => `<div class="t-board">${Array.from({ length: 15 }, (_, i) => `<span class="${picked[i + 1] || ''}">${i + 1}</span>`).join('')}</div>`;
   const art = {
@@ -33,16 +33,12 @@
       { art: art.done, title: "You're all set!", text: 'Watch this again any time from <b>Profile &rarr; What\u2019s new</b>.' },
     ],
     admin: [
-      { art: art.welcome, title: 'AngloMoz 2.5 for admins', text: 'New: a <b>test mode</b> for the Final, and judge passwords are now visible to the super admin. The new Final rounds from 2.4 follow. Tap <b>Next</b>.' },
-      { art: art.testmode, title: 'Test the Final safely', text: 'Any admin can start <b>Test mode</b> in <b>Final &rarr; Quizmaster</b> and choose 1 to 4 test finalists per hall (computer players are optional). The real finalists, questions, results and judges are put aside, and test finalists (some played by the computer) and 4 test judges are created. The Final can start once 1 test judge has logged in. When an admin presses <b>End test</b>, every test account is deleted and the real Final comes back exactly as it was.' },
-      { art: art.judgepw, title: 'Judge passwords', text: 'In <b>Final &rarr; Judges</b>, the super admin can now see each judge\u2019s password with the <b>Show</b> button. Hall admins see the usernames only.' },
-      { art: art.rounds, title: 'The rounds', text: 'Open <b>Final &rarr; Rounds</b>. Normal, Team and Speed are optional (keep at least one); the <b>Knockout</b> and the <b>Final stage</b> are always played. Set the board size, turns, seconds and points.' },
-      { art: art.board, title: 'Number board', text: 'In the Normal and Team rounds each number from <b>1 to 30</b> hides one question. The finalist (or hall) whose turn it is taps a number on their phone, and the pick shows on your screen and the judges\u2019 screens straight away.' },
-      { art: art.control, title: 'Running a turn', text: 'On <b>Final &rarr; Quizmaster</b>: <b>Next turn</b>, wait for the pick (or pick a number or a random one for them), <b>Start timer</b>, <b>Reveal answer</b>. Every device follows you.' },
-      { art: art.speed, title: 'Speed round', text: 'Press <b>Start</b> and the questions stream on every finalist\u2019s phone. It ends by itself when the time is up. Then press <b>Reveal results</b>.' },
-      { art: art.knockout, title: 'Knockout', text: 'Press <b>Reveal who goes through</b>. Everyone sees the names of the top 2 per hall; only you and the judges see the points.' },
-      { art: art.reveal, title: 'End quiz and the reveal', text: 'After the final stage, <b>3 of the 4 judges</b> press <b>End quiz</b>. The judges then reveal 5th to 1st with a drumroll on every screen. 5th place is the best knocked-out finalist.' },
-      { art: art.judges, title: 'Judges approve each round', text: 'The next round starts only after <b>3 of 4</b> judges approve. Judges can still adjust points with a <b>written reason</b>.' },
+      { art: art.welcome, title: 'AngloMoz 2.7 for admins', text: 'The Final is now run by the <b>judges</b>. Here is who does what on the day, plus the new timing. Tap <b>Next</b>.' },
+      { art: art.judges, title: 'The judges run the Final', text: 'Any of the 4 judges can press <b>Start the Final</b>, <b>Next turn</b>, <b>Start timer</b>, <b>Reveal</b> and <b>Next round</b> from the judges\u2019 page. They also approve rounds (3 of 4), adjust points, end the quiz and reveal the places. The super admin is not needed on the day, but has the same buttons as a backup.' },
+      { art: art.control, title: 'What the exco do', text: 'Hall admins nominate the finalists, press <b>Ready</b>, and watch live in <b>Final &rarr; Live</b>. After the reveal, each hall presses <b>Confirm the result</b>. When both halls confirm, the result is official.' },
+      { art: art.board, title: 'Timer: 5 seconds to read, then 45', text: 'In the Normal and Team rounds the question stays hidden until a judge presses <b>Start timer</b>. Everyone gets <b>5 seconds to read</b>, then the <b>45-second</b> countdown starts. The speed round has no pause.' },
+      { art: art.reveal, title: 'Final stage: are you sure?', text: 'In the final stage each answer needs a second tap: <b>Lock it in?</b> The last seconds tick, pulse red and shake for extra pressure, and every locked answer gets a short dramatic pause before the next question.' },
+      { art: art.testmode, title: 'Live on every screen', text: 'Phones, judges, admins and the big screen now update <b>instantly</b> by themselves. Nobody needs to refresh. Test mode is still in <b>Final &rarr; Live</b> (test finalists <b>test1234</b>, test judges <b>judge1234</b>).' },
       { art: art.done, title: "That's everything!", text: 'Replay this tour any time from <b>What\u2019s new</b> in the sidebar.' },
     ],
   };

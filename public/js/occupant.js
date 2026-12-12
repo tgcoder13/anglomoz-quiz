@@ -195,7 +195,8 @@ async function loadQuizList() {
   try {
     const [{ quizzes, serverNow }, fin] = await Promise.all([call('GET', '/api/occupant/quizzes'), call('GET', '/api/occupant/final').catch(() => null)]);
     if (!$('#quizList')) return;
-    const finalHtml = fin ? finalCard(fin) : '';
+    const finalHtml = fin ? `<div id="finalCardBox">${finalCard(fin)}</div>` : '<div id="finalCardBox"></div>';
+    watchFinalCard(fin);
     $('#qcount').textContent = `${quizzes.length} quiz${quizzes.length === 1 ? '' : 'zes'}`;
     if (!quizzes.length) {
       $('#quizList').innerHTML = finalHtml + `<div class="card empty"><h3>No quizzes yet</h3><p>Quizzes for <b>${esc(me.hall)} Hall</b> will appear here when the organisers publish them.</p></div>`;
@@ -210,6 +211,24 @@ async function loadQuizList() {
   } catch (e) {
     if ($('#quizList')) $('#quizList').innerHTML = `<div class="card error-box">${esc(e.message)}</div>`;
   }
+}
+
+// The Final card on the dashboard updates by itself (e.g. it switches to LIVE the moment the judges start)
+let finalCardUnsub = null, finalCardKey = '';
+function watchFinalCard(fin) {
+  if (finalCardUnsub) finalCardUnsub();
+  const keyOf = f => (f ? JSON.stringify([f.status, f.qualified, f.test, f.round && f.round.index, f.champion, f.myHallAnnounced, f.finalists, f.official]) : '');
+  finalCardKey = keyOf(fin);
+  finalCardUnsub = FinalStage.subscribe(async () => {
+    const box = $('#finalCardBox');
+    if (!box) { finalCardUnsub && finalCardUnsub(); finalCardUnsub = null; return; }
+    try {
+      const f = await call('GET', '/api/occupant/final'), k = keyOf(f);
+      if (k === finalCardKey || !$('#finalCardBox')) return;
+      finalCardKey = k; $('#finalCardBox').innerHTML = finalCard(f);
+      $$('[data-final]').forEach(b => b.onclick = () => Router.go('#/occupant/final'));
+    } catch {}
+  });
 }
 
 async function loadHomeBoards() {
@@ -320,7 +339,7 @@ async function startQuizPrompt(q) {
   Router.go(`#/occupant/quiz/${q.id}`);
 }
 
-/* ---------------------------- THE GRAND FINAL (v2.3, live and quizmaster-controlled) ---------------------------- */
+/* ---------------------------- THE GRAND FINAL (live, run by the judges) ---------------------------- */
 let finalMount = null;
 const stopFinalPoll = () => { if (finalMount) finalMount.stop(); finalMount = null; document.body.classList.remove('final-live'); };
 const FINAL_STATE = { setup: ['upcoming', 'Coming soon'], live: ['open', 'LIVE NOW'], ended: ['closed', 'Finished'] };
@@ -378,7 +397,16 @@ async function renderFinal() {
         : st.status === 'live' && st.qualified && m.player && !m.out ? '<div class="final-q yes" style="margin-bottom:14px">Stay on this page. Leaving it while you are answering forfeits that question. Copying is disabled.</div>' : '';
       $$('[data-pick]').forEach(b => b.onclick = () => post('/api/occupant/final/pick', { n: +b.dataset.pick }, `You picked number ${b.dataset.pick}.`));
       $$('[data-opt]').forEach(b => b.onclick = () => { b.classList.add('mine'); post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.opt }, `Answer ${letter(+b.dataset.opt)} locked in.`); });
-      $$('[data-sopt]').forEach(b => b.onclick = () => { b.classList.add('mine'); post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.sopt }); });
+      $$('[data-sopt]').forEach(b => b.onclick = () => {
+        const sure = b.closest('.fs-q') && b.closest('.fs-q').querySelector('.fs-sure');
+        if (!sure) { b.classList.add('mine'); return post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.sopt }); }
+        // Final stage: tap to choose, then confirm. The clock keeps running.
+        $$('[data-sopt]').forEach(x => x.classList.toggle('sel', x === b));
+        sure.hidden = false; sure.querySelector('[data-sure-l]').textContent = letter(+b.dataset.sopt);
+        sure.querySelector('[data-sure-no]').onclick = () => { sure.hidden = true; $$('[data-sopt]').forEach(x => x.classList.remove('sel')); };
+        sure.querySelector('[data-sure-yes]').onclick = () => { sure.hidden = true; b.classList.add('mine', 'locking'); post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.sopt }); };
+        sure.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
       $$('[data-skip]').forEach(b => b.onclick = () => post('/api/occupant/final/skip', { questionId: b.dataset.skip }));
       if (!celebrated && st.status === 'ended' && st.champion === me.hall && window.Certificates) { celebrated = true; setTimeout(() => Certificates.celebrate(), 500); }
     },

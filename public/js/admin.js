@@ -124,7 +124,7 @@ async function renderDashboard() {
     call('GET', '/api/admin/final').then(f => {
       const el = $('#finalBanner'); if (!el) return;
       const hall = HALLS_LIST.includes(admin.hall) ? admin.hall : null;
-      const todo = f.status === 'live' ? 'The Final is LIVE now. Open the quizmaster screen.' : f.status === 'ended' ? `The Final has ended${f.champion && f.champion !== 'tie' ? `: ${f.champion} Hall won` : ''}. See the results.`
+      const todo = f.status === 'live' ? 'The Final is LIVE now. The judges are running it. Open Final to watch.' : f.status === 'ended' ? `The Final has ended${f.champion && f.champion !== 'tie' ? `: ${f.champion} Hall won` : ''}. See the results.`
         : `${f.pool.count} of ${f.pool.max} questions in the pool${hall && !f.nominees[hall] ? ' · your finalists are not nominated yet' : ''} · ${f.judgeList.length} of 4 judges. Keep adding your own questions!`;
       el.innerHTML = `<a class="sug-banner final-banner" href="#/admin/final"><div><b>${esc(f.title)}</b><div class="muted small">${esc(todo)}</div></div><span class="btn sm primary" style="margin-left:auto">Open →</span></a>`;
     }).catch(() => {});
@@ -1217,7 +1217,6 @@ function maybeTour() {
 /* ---------------------------- THE GRAND FINAL (v2.4: board, speed, knockout, final stage) ---------------------------- */
 const FINAL_STATE_A = { setup: ['upcoming', 'Getting ready'], live: ['open', 'LIVE NOW'], ended: ['closed', 'Finished'] };
 let finalMountA = null;
-const OPT_ROUND = k => ['normal', 'team', 'speed'].includes(k);
 const stopFinalTick = () => { if (finalMountA) finalMountA.stop(); finalMountA = null; };
 // Reminder shown after an admin logs in while the Final is being prepared
 async function maybeFinalReminder() {
@@ -1250,10 +1249,10 @@ async function renderFinalAdmin(tab) {
   const [cls, label] = FINAL_STATE_A[f.status];
   main.innerHTML = `
     <div class="spread" style="margin-bottom:6px"><div><h1>${esc(f.title)} <span class="badge ${cls}" id="finBadge" style="vertical-align:middle">${label}</span></h1>
-      <p class="muted" style="margin:0;max-width:820px">The Final is played live in <b>${f.plan.length} rounds</b>. You are the quizmaster: you call each turn, start the timers and reveal the answers, and every logged-in device follows you at the same moment. <b>4 judges</b> approve each round, end the quiz and reveal the places.</p></div>
+      <p class="muted" style="margin:0;max-width:820px">The Final is played live in <b>${f.plan.length} rounds</b>. On the day the <b>4 judges</b> run it: they call each turn, start the timers, reveal the answers, approve each round, end the quiz and reveal the places. Every logged-in device follows at the same moment. The exco (hall admins) nominate the finalists, press <b>Ready</b> and confirm the result at the end.</p></div>
       <a class="btn" href="/#/final" target="_blank" rel="noopener">Open the big screen</a></div>
     <div class="cert-tabs" style="margin-top:16px">
-      <a href="#/admin/final/control" class="${tab === 'control' ? 'on' : ''}">Quizmaster</a>
+      <a href="#/admin/final/control" class="${tab === 'control' ? 'on' : ''}">Live</a>
       <a href="#/admin/final/rounds" class="${tab === 'rounds' ? 'on' : ''}">Rounds <span class="dim small">${f.plan.length}</span></a>
       <a href="#/admin/final/finalists" class="${tab === 'finalists' ? 'on' : ''}">Finalists <span class="dim small">${HALLS_LIST.map(h => f.nominees[h] ? f.nominees[h].people.length : 0).join(' + ')}</span></a>
       <a href="#/admin/final/questions" class="${tab === 'questions' ? 'on' : ''}">Questions <span class="dim small">${f.pool.count}/${f.pool.max}</span></a>
@@ -1268,10 +1267,11 @@ async function renderFinalAdmin(tab) {
   if (tab === 'judges') return finalJudgesTab(f);
   return finalControlTab(f);
 }
-/* ---- Quizmaster control screen ---- */
+/* ---- The Final control screen: judges run the quiz; super admin = backup buttons; hall admins = Ready + confirm the result ---- */
 function finalControlTab(f0) {
   const box = $('#finTab');
   box.innerHTML = `<div id="qmPanel"></div><div id="qmStage" style="margin-top:14px"><div class="loading"><span class="spinner"></span></div></div><div id="qmLog"></div>`;
+  const who = { role: isSuper() ? 'super' : 'hall', hall: HALLS_LIST.includes(admin.hall) ? admin.hall : null };
   let seq = null, acting = false;
   const act = async (action, extra = {}) => {
     if (acting) return; acting = true;
@@ -1279,96 +1279,17 @@ function finalControlTab(f0) {
     catch (e) { toast(e.message, 'error', 6000); }
     acting = false; finalMountA && finalMountA.refresh();
   };
-  const panel = st => {
-    const hall = HALLS_LIST.includes(admin.hall) ? admin.hall : null;
-    if (st.status === 'setup') {
-      return `<div class="grid g2"><div class="card"><h3>Checklist</h3>${st.checks.map(c => `<div class="final-check ${c.ok ? 'ok' : ''}"><span class="fc-dot"></span>${esc(c.text)}</div>`).join('')}
-        <div class="row" style="margin-top:16px;flex-wrap:wrap">
-          ${hall ? (st.ready[hall] ? `<button class="btn" id="notReady">We're not ready</button>` : `<button class="btn green" id="ready">${esc(hall)} is ready</button>`) : ''}
-          <button class="btn primary" id="startFinal" ${st.canStart ? '' : 'disabled'}>Start the Final</button></div>
-        <p class="hint" style="margin-top:10px">${st.canStart ? 'Everything is ready. Starting draws the questions and opens Round 1 on every screen.' : 'The Start button unlocks when every item is ticked.'}</p></div>
-        <div class="card"><h3>On the day</h3><ol class="small muted" style="padding-left:18px;margin:0;line-height:1.7">
-          <li>Put <b>the big screen</b> on a projector (button above). No login needed.</li>
-          <li>Finalists log in on their phones and open <b>My Quizzes &rarr; Final</b>.</li>
-          <li>Judges log in from the Admin page &rarr; <b>Judge login</b>.</li>
-          <li>Press <b>Start the Final</b>. Normal and Team rounds: <b>Next turn</b> &rarr; the player (or hall) taps a number &rarr; <b>Start timer</b> &rarr; <b>Reveal answer</b>.</li>
-          <li>Speed round: <b>Start</b>, it runs on every phone, then <b>Reveal results</b>.</li>
-          <li>Knockout: <b>Reveal who goes through</b> (names only). The top 2 of each hall play the final stage.</li>
-          <li>After each round, wait for 3 of the 4 judges to approve, then start the next round.</li>
-          <li>When the final stage is done, 3 of the 4 judges press <b>End quiz</b> and reveal the places from 5th to 1st.</li></ol></div></div>`;
-    }
-    const run = st.run, R = st.round, ph = run && run.phase;
-    let primary = '', secondary = '', extra = '';
-    const B = st.board, cur = B && B.current, nx = B && B.next;
-    const whoS = t => t ? (t.name ? `${esc(t.name)}, ${esc(t.hall)} Hall` : `${esc(t.hall)} Hall`) : '';
-    const sk = R && OPT_ROUND(R.key) ? `<button class="btn ghost sm" data-act="endRound" data-force="1">Skip the rest of this round</button>` : '';
-    if (st.status === 'ended') primary = '<div class="final-q yes">The Final is over and every place has been revealed.</div>';
-    else if (ph === 'ceremony') {
-      const c = st.ceremony, nextPlace = c.total - c.revealed;
-      primary = `<div class="final-q wait">The judges are revealing the places: <b>${c.revealed} of ${c.total}</b> shown. Next: <b>${FinalStage.PLACE[nextPlace - 1]} place</b>.</div>`;
-      if (st.isSuper) secondary = `<button class="btn sm" data-act="revealNext" data-next="${c.revealed + 1}">Reveal ${FinalStage.PLACE[nextPlace - 1]} place myself (only if no judge can)</button>`;
-    } else if (ph === 'summary') {
-      const rr = st.rounds[run.r], okA = rr.approvals >= st.approvalsNeeded, next = st.rounds[run.r + 1];
-      primary = `<button class="btn primary lg" data-act="nextRound" ${okA ? '' : 'disabled'}>${next ? 'Start the ' + esc(next.name) : 'Next'}</button>
-        <div class="dim small" style="margin-top:6px">${okA ? 'The judges have approved this round.' : `Waiting for the judges: ${rr.approvals} of ${st.approvalsNeeded} approvals.`}${R.key === 'knockout' ? ' Starting the final stage fixes who went through.' : ''}</div>`;
-    } else if (R && R.kind === 'board') {
-      if (ph === 'intro') { primary = `<button class="btn primary lg" data-act="next">Call the first turn: ${whoS(nx)}</button>`; secondary = sk; }
-      else if (ph === 'pick') {
-        primary = `<div class="final-q wait" style="margin:0 0 10px">Waiting for <b>${whoS(cur)}</b> to tap a number on ${cur && cur.name ? 'their' : 'a'} phone.</div>
-          <div class="row" style="flex-wrap:wrap;gap:8px"><span class="small muted">Or pick for them:</span><input id="qmNum" type="number" min="1" max="${B.size}" placeholder="No." style="width:90px"><button class="btn sm" id="qmPick">Pick this number</button><button class="btn sm" data-act="pick" data-n="random">Random number</button></div>`;
-        secondary = sk;
-      }
-      else if (ph === 'shown') primary = `<button class="btn primary lg" data-act="open">Start the ${R.seconds}-second timer (number ${cur.n})</button>`;
-      else if (ph === 'open') { primary = `<button class="btn primary lg" data-act="reveal">Reveal the answer</button>`; secondary = `<button class="btn sm" data-act="lock">Lock answers now</button>`; }
-      else if (ph === 'locked') primary = `<button class="btn primary lg" data-act="reveal">Reveal the answer</button>`;
-      else if (ph === 'reveal') {
-        primary = nx ? `<button class="btn primary lg" data-act="next">Next turn: ${whoS(nx)}</button>` : `<button class="btn primary lg" data-act="endRound">End ${esc(R.name)}</button>`;
-        if (nx) secondary = `<button class="btn ghost sm" data-act="endRound" data-force="1">End this round early</button>`;
-      }
-      extra = `<div class="dim small" style="margin-top:8px">Turn ${Math.max(0, B.turn + (ph === 'intro' ? 0 : 1))} of ${B.turns} &middot; ${Object.keys(B.picks).length} of ${B.size} numbers used</div>`;
-    } else if (R && R.kind === 'self') {
-      if (ph === 'intro') { primary = `<button class="btn primary lg" data-act="open">Start the ${esc(R.name)} for everyone</button>`; secondary = R.key === 'speed' ? sk : ''; }
-      else if (ph === 'running') { primary = `<div class="final-q wait" style="margin:0">${R.key === 'speed' ? 'The speed round is running on every finalist\u2019s phone. It ends by itself when the time is up or everyone has finished.' : 'The 4 finalists are answering on their phones. When all have finished, the judges press End quiz.'}</div>`; secondary = `<button class="btn ghost sm" data-act="lock" data-confirm="1">Finish now for everyone</button>`; }
-      else if (ph === 'locked') primary = R.key === 'speed' ? `<button class="btn primary lg" data-act="reveal">Reveal the speed round results</button>` : `<div class="final-q wait">All finished. Waiting for the judges to press <b>End quiz</b>: ${st.endQuiz.approvals} of ${st.approvalsNeeded}.</div>`;
-      else if (ph === 'reveal') primary = `<button class="btn primary lg" data-act="endRound">End ${esc(R.name)}</button>`;
-    } else if (R && R.key === 'knockout') {
-      if (ph === 'intro') primary = `<button class="btn primary lg" data-act="reveal">Reveal who goes through</button><div class="dim small" style="margin-top:6px">Only the names are shown to everyone. You and the judges can see the points below.</div>`;
-      else if (ph === 'reveal') primary = `<button class="btn primary lg" data-act="endRound">End the knockout</button>`;
-    }
-    const sup = st.isSuper ? '<button class="btn ghost sm" id="resetFinal">Reset the Final (rehearsal)</button>' : '';
-    return `<div class="card qm-card"><div class="spread"><div><div class="dim small">${R && st.status === 'live' ? `Round ${run.r + 1} of ${st.rounds.length} &middot; ${esc(R.name)}` : 'Quizmaster'}</div>
-      <div class="qm-phase">${st.status === 'ended' ? 'Finished' : FinalStage.phaseLabel(st)}</div></div><div class="row" style="gap:6px">${sup}</div></div>
-      <div class="qm-actions">${primary}${secondary ? `<div class="row" style="margin-top:8px;flex-wrap:wrap">${secondary}</div>` : ''}${extra}</div></div>`;
-  };
   finalMountA = FinalStage.mount({
-    el: $('#qmStage'), interval: 1000,
+    el: $('#qmStage'), interval: 1500,
     fetch: () => call('GET', '/api/admin/final/live'),
     render: st => st.status === 'setup' ? '' : FinalStage.html(st, { priv: true }),
     after: (st, changed) => {
       seq = st.run ? st.run.seq : null;
       if (!changed) return;
       const fb = $('#finBadge'); if (fb) { const [c2, l2] = FINAL_STATE_A[st.status]; fb.className = 'badge ' + c2; fb.textContent = l2; }
-      $('#qmPanel').innerHTML = panel(st);
+      $('#qmPanel').innerHTML = Quizmaster.html(st, who);
+      Quizmaster.bind($('#qmPanel'), st, who, { act, call, refresh: () => finalMountA && finalMountA.refresh() });
       $('#qmLog').innerHTML = st.log && st.log.length ? `<div class="card tight" style="margin-top:14px"><b>Activity log</b><div class="qm-log">${st.log.map(l => `<div><span class="dim small">${esc(fmtDate(l.at).split(', ').pop())}</span> <b>${esc(l.who)}</b> ${esc(l.text)}</div>`).join('')}</div></div>` : '';
-      $$('[data-act]', $('#qmPanel')).forEach(b => b.onclick = async () => {
-        const a = b.dataset.act;
-        if (b.dataset.force && !(await confirmBox(a === 'endRound' && st.run.phase === 'intro' ? 'Skip this round?' : 'End this round now?', 'The remaining turns or questions of this round are not played. The judges still approve the round.', { okText: 'Yes, end it', danger: true }))) return;
-        if (b.dataset.confirm && !(await confirmBox('Finish this round now?', 'Every finalist stops where they are. Questions they have not reached count as unanswered.', { okText: 'Finish now', danger: true }))) return;
-        act(a, { ...(b.dataset.force ? { force: true } : {}), ...(b.dataset.n ? { n: b.dataset.n } : {}), ...(b.dataset.next ? { next: +b.dataset.next } : {}) });
-      });
-      if ($('#qmPick')) $('#qmPick').onclick = () => { const n = parseInt($('#qmNum').value, 10); if (!n) return toast('Type a number from the board.', 'error'); act('pick', { n }); };
-      const hall = HALLS_LIST.includes(admin.hall) ? admin.hall : null;
-      if ($('#ready')) $('#ready').onclick = async () => { try { await call('POST', '/api/admin/final/ready', { ready: true }); toast(`${hall} Hall is marked ready.`, 'success'); } catch (e) { toast(e.message, 'error'); } finalMountA.refresh(); };
-      if ($('#notReady')) $('#notReady').onclick = async () => { try { await call('POST', '/api/admin/final/ready', { ready: false }); } catch (e) { toast(e.message, 'error'); } finalMountA.refresh(); };
-      if ($('#startFinal')) $('#startFinal').onclick = async () => {
-        if (!(await confirmBox('Start the Final now?', `The questions are drawn now (60% own, 40% generated, none the finalists have seen before) and <b>Round 1</b> opens on every screen. Make sure the finalists, judges and the big screen are ready.`, { okText: 'Start the Final' }))) return;
-        act('start');
-      };
-      if ($('#resetFinal')) $('#resetFinal').onclick = async () => {
-        if (!(await confirmBox('Reset the Final?', 'All Final answers, scores, approvals and adjustments are <b>deleted</b> and the Final goes back to "Getting ready". Finalists, rounds, judges and the question pool are kept. Use this only after a rehearsal.', { danger: true, okText: 'Reset' }))) return;
-        try { await call('POST', '/api/admin/final/reset'); toast('The Final was reset.', 'success'); } catch (e) { toast(e.message, 'error'); }
-        finalMountA.refresh();
-      };
     },
   });
 }

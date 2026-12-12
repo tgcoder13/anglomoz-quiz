@@ -63,13 +63,39 @@ Your cron-job.org pinger does not need any change: `/healthz` is the same.
 
 ---
 
+## What changes in version 2.7: the judges run the Final
+
+### Who does what on the day
+| Who | What they do |
+|---|---|
+| **Judges** (any of the 4) | Run everything on the **judges' page**: Start the Final, Next turn, Start timer, Reveal, End round, Next round. Approve rounds (3 of 4), adjust points, End quiz, reveal the places. |
+| **Exco** (ANG/26/27/002, MOZ/20/27/002) | Before: nominate finalists, press **Ready**. During: watch **Final → Live**. After the reveal: press **Confirm the result**. When both halls confirm, the result is **official**. |
+| **Twingod** | Not needed on the day. He has every button as a backup if something goes wrong. |
+| **Finalists** | Answer on their phones. |
+
+### New timing
+- Every question is **45 seconds** by default (you can still change it in Final → Rounds).
+- Normal and Team rounds: after a judge presses **Start timer**, everyone gets **5 seconds to read** the question before the countdown starts.
+- Speed round: no pause.
+- Final stage: finalists tap an answer, then confirm **"Yes, lock it in"**. The last 10 seconds pulse red with a heartbeat sound.
+
+### No more refreshing
+Every screen updates by itself the moment anything changes. If a phone loses network, it catches up as soon as the network comes back.
+
+### After updating
+1. Press **Ctrl + F5** on every laptop. On phones, close the tab and open it again.
+2. Log in as an admin: the **What's new** tour shows the changes.
+3. Run a test Final (Final → **Live** → Set up a test run) with a judge on a second device, to see the new flow.
+
+---
+
 ## What changes in version 2.5: test mode for the Final, and judge passwords
 
 ### Test mode: rehearse the Final on the live site, then put everything back
 **Any of the 3 admins** (ANG/26/27/002, MOZ/20/27/002 or Twingod) can start and end test mode.
 
 **Start**
-1. Admin → **Final** → **Quizmaster** tab → **Set up a test run**.
+1. Admin → **Final** → **Live** tab → **Set up a test run**.
 2. Choose **how many test finalists per hall** (1 to 4). 1 per hall is enough.
    Optional: tick **Add computer players** so each hall has 4 (the computer picks numbers and answers by itself).
    Tick **shorter rounds** for a quicker test.
@@ -84,7 +110,7 @@ Your cron-job.org pinger does not need any change: `/healthz` is the same.
 4. A yellow **TEST MODE ON** card shows the logins and which test judges have logged in.
 
 **Play** (example: you and the two hall executives)
-- One person is quizmaster on a laptop (Admin → Final → Quizmaster).
+- A judge runs the test from the judges' page (since 2.7).
 - The others log in as **ANG/TEST/1** and **MOZ/TEST/1** on their phones.
 - At least **one** person also logs in as **testjudge1** (another tab or device). The Final can start once **1 test judge has logged in**,
   and in test mode **1 judge approval** moves each round on and ends the quiz.
@@ -97,7 +123,7 @@ Your cron-job.org pinger does not need any change: `/healthz` is the same.
 - The real Final rules are unchanged: 4 or 5 finalists per hall, 4 judges, 3 of 4 approvals.
 
 **End**
-- Any admin → Final → Quizmaster → **End test and restore the real Final** → confirm.
+- Any admin → Final → Live → **End test and restore the real Final** → confirm.
 - Every test account, test answer and test score is **deleted**. The real Final, finalists, question pool, settings, readiness and judges come back
   **exactly** as they were the moment Start was pressed. You can run as many tests as you like.
 
@@ -133,7 +159,7 @@ The "What's new" tutorial no longer pops up for occupants, and the button has be
 4. **Final → Questions**: build a pool of **100 to 150**. Use **Write a question**, **Upload or paste** or **From question bank** for your **own** questions (60% of the Final),
    and add some **generated suggestions** (40%). The list has pages, search and filters. **Remove questions** empties the pool (or only the generated, own or seen ones).
    Questions a finalist already answered in an earlier quiz are marked **Seen** and are never used.
-5. Both hall admins click **We're ready**. The checklist on **Final → Quizmaster** shows anything still missing.
+5. Both hall admins click **We're ready**. The checklist on **Final → Live** shows anything still missing.
 
 **On the day**
 1. Put **`yoursite/final`** on a projector (no login; **Full screen** button).
