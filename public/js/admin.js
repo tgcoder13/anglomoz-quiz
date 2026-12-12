@@ -1306,9 +1306,10 @@ function finalRoundsTab(f) {
     const warn = [];
     if (S.normal.on && nFin * S.normal.turns > S.normal.board) warn.push(`Normal round: ${nFin} finalists x ${S.normal.turns} turns = ${nFin * S.normal.turns} picks, but the board has only ${S.normal.board} numbers.`);
     if (S.team.on && 2 * S.team.turns > S.team.board) warn.push(`Team round: 2 halls x ${S.team.turns} turns = ${2 * S.team.turns} picks, but the board has only ${S.team.board} numbers.`);
+    // (Team round turns are raised automatically so every finalist in the bigger hall gets at least one question.)
     if (!optOn) warn.push('Turn on at least one of the Normal, Team and Speed rounds.');
     const fields = k => k === 'normal' || k === 'team' ? inp(k, 'board', 6, 40) + inp(k, 'turns', 1, k === 'normal' ? 6 : 20) + inp(k, 'seconds', 10, 180) + inp(k, 'points', 1, 10)
-      : k === 'speed' ? inp(k, 'count', 5, 40) + inp(k, 'total', 30, 600, 86) + inp(k, 'points', 1, 10) + `<span class="dim small rs-note">${FinalStage.mmss(+S[k].total || 0)} for the whole round</span>`
+      : k === 'speed' ? inp(k, 'count', 5, 40) + inp(k, 'total', 30, 600, 86) + inp(k, 'points', 1, 10) + `<span class="dim small rs-note">${FinalStage.mmss(+S[k].total || 0)} per player, one player at a time</span>`
       : k === 'final' ? inp(k, 'count', 3, 20) + inp(k, 'seconds', 10, 120) + '<span class="dim small rs-note">Only the top 2 of each hall play. Scores decide 1st to 4th.</span>'
       : `<span class="dim small rs-note">No questions. Top ${S[k].keep || 2} of each hall go through.</span>`;
     box.innerHTML = `<div class="card">

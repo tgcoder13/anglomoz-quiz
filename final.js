@@ -1,11 +1,12 @@
-/* ===================== THE GRAND FINAL (live, quizmaster-controlled) =====================
+/* ===================== THE GRAND FINAL (live, run by the judges) =====================
    Format (always played in this order):
      1. Normal round   - a board of numbered questions (1 to 30). Finalists take turns, alternating between
                          the halls; the finalist whose turn it is picks a number on their phone and answers it alone.
-     2. Team round     - the same kind of board. The halls take turns picking; every member of the picking hall
-                         locks in their own answer and the hall scores the team average.
-     3. Speed round    - questions keep coming on every finalist's phone (no choosing, skipping allowed):
-                         20 questions in 1 minute 30 seconds.
+     2. Team round     - the same kind of board. The halls take turns; each turn goes to the next member of that hall
+                         in rotation (so every finalist gets a question), who picks and answers alone. Points go to that player.
+     3. Speed round    - ONE finalist at a time, alternating halls (Angola 1, Mozambique 1, Angola 2, ...). The next
+                         player starts only when the current one has finished. No choosing, skipping allowed:
+                         20 questions in 1 minute 30 seconds each, different questions per player where the pool allows.
      4. Knockout       - no questions: the scores so far are added up and the top 2 finalists of each hall go through.
                          Only the names are shown, not the scores.
      5. Final stage    - the 4 remaining finalists answer 10 questions each. When they finish, the judges press
@@ -26,18 +27,20 @@ const JUDGES_NEEDED = 4, APPROVALS_NEEDED = 3;
 const POOL_MAX = 150, POOL_TARGET_MIN = 100;
 const OWN_SHARE = 0.6; // 60% own questions, 40% generated
 const READ_MS = 5000;   // Normal and Team rounds: 5 seconds to read the question before the countdown starts
+const SPEED_GAP_MS = 6000; // Speed round: "Get ready" countdown before each player's run
 const FINAL_GAP_MS = 2000; // Final stage: a short dramatic pause after each locked-in answer before the next question's clock starts
 const KEEP_PER_HALL = 2; // knockout: top 2 of each hall go through
 const ROUND_ORDER = ['normal', 'team', 'speed', 'knockout', 'final'];
 const OPTIONAL = ['normal', 'team', 'speed'];
 const ROUND_TYPES = {
   normal: { name: 'Normal round', kind: 'board', desc: 'A board of numbered questions. Finalists take turns, alternating between the halls: the finalist whose turn it is picks a number on their phone and answers that question alone before the timer ends.', defaults: { on: true, board: 30, turns: 3, seconds: 45, points: 1 } },
-  team: { name: 'Team round', kind: 'board', desc: 'The same numbered board. The halls take turns picking a number. Every member of the picking hall locks in their own answer, and the hall scores the team average.', defaults: { on: true, board: 30, turns: 5, seconds: 45, points: 2 } },
-  speed: { name: 'Speed round', kind: 'self', desc: 'Questions keep coming on every finalist\'s phone, one after another. You cannot choose the questions, but you can skip. Answer as many as you can before the time runs out.', defaults: { on: true, count: 20, total: 90, points: 1 } },
+  team: { name: 'Team round', kind: 'board', desc: 'The same numbered board. The halls take turns, and each turn goes to the next member of that hall, so every finalist gets a question. That finalist picks a number and answers it alone, and the points go to their own score.', defaults: { on: true, board: 30, turns: 5, seconds: 45, points: 2 } },
+  speed: { name: 'Speed round', kind: 'self', desc: 'One finalist at a time, alternating between the halls. Questions keep coming on the player\'s phone, one after another. You cannot choose the questions, but you can skip. Answer as many as you can before your time runs out, then the next player starts.', defaults: { on: true, count: 20, total: 90, points: 1 } },
   knockout: { name: 'Knockout', kind: 'calc', desc: 'No questions. All the scores so far are added up and the top 2 finalists from each hall go through to the final stage. Only the names are shown, not the scores.', defaults: { on: true, keep: KEEP_PER_HALL } },
   final: { name: 'Final stage', kind: 'self', desc: 'The tie-breaker. The 4 remaining finalists each answer the same set of questions on their phones. When everyone has finished, the judges end the quiz and reveal the places from 5th down to 1st.', defaults: { on: true, count: 10, seconds: 45, points: 1 } },
 };
 const r1 = n => Math.round(n * 10) / 10;
+const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 const normQ = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const qCount = (k, cfg) => (ROUND_TYPES[k].kind === 'board' ? cfg.board : ROUND_TYPES[k].kind === 'self' ? cfg.count : 0);
 
@@ -112,6 +115,7 @@ function mountFinal(ctx) {
     streams.add(res);
     req.on('close', () => streams.delete(res));
   });
+  setInterval(() => { try { const D = getDb(); if (D && D.final && D.final.status === 'live') sweep(); } catch (e) { console.error('final sweep', e.message); } }, 400).unref();
   setInterval(() => { for (const r of streams) { try { r.write(': ping\n\n'); } catch { streams.delete(r); } } }, 20000).unref();
   const db = () => getDb();
   const enabledKeys = (s = F().settings) => ROUND_ORDER.filter(k => !OPTIONAL.includes(k) || (s.rounds[k] && s.rounds[k].on));
@@ -192,7 +196,11 @@ function mountFinal(ctx) {
     for (const h of HALLS) { const n = (f.nominees[h] && f.nominees[h].ids.length) || 0; out.push(T ? { ok: n >= 1, text: `${h} Hall: ${n} test finalist${n === 1 ? '' : 's'}` } : { ok: n >= FINALISTS_MIN && n <= FINALISTS_MAX, text: `${h} Hall has nominated ${n ? n + ' finalist' + (n > 1 ? 's' : '') : 'no finalists yet'} (needs ${FINALISTS_MIN} or ${FINALISTS_MAX})` }); }
     out.push({ ok: keys.filter(k => OPTIONAL.includes(k)).length >= 1, text: `${keys.length} sections: ${keys.map(k => ROUND_TYPES[k].name).join(', ')}` });
     if (s.rounds.normal.on) { const n = nf * s.rounds.normal.turns; out.push({ ok: n <= s.rounds.normal.board, text: `Normal round: ${nf} finalists x ${s.rounds.normal.turns} turns = ${n} picks on a board of ${s.rounds.normal.board}` }); }
-    if (s.rounds.team.on) { const n = 2 * s.rounds.team.turns; out.push({ ok: n <= s.rounds.team.board, text: `Team round: 2 halls x ${s.rounds.team.turns} turns = ${n} picks on a board of ${s.rounds.team.board}` }); }
+    if (s.rounds.team.on) {
+      const fp = finalistIds().map(id => ({ hall: (occMap().get(id) || {}).hall })), tt = teamTurns(s.rounds.team, fp), n = 2 * tt;
+      out.push({ ok: n <= s.rounds.team.board, text: `Team round: 2 halls x ${tt} turns = ${n} picks on a board of ${s.rounds.team.board}${tt > s.rounds.team.turns ? ` (raised from ${s.rounds.team.turns} so every finalist gets a question)` : ''}` });
+    }
+    if (s.rounds.speed.on) out.push({ ok: true, text: `Speed round: ${nf} finalists one at a time, ${mmss(s.rounds.speed.total)} each (about ${Math.ceil(nf * (s.rounds.speed.total + SPEED_GAP_MS / 1000) / 60)} minutes in total)` });
     const nj = db().judges.length;
     if (T) { const inn = db().judges.filter(j => j.test && j.loggedInAt).length; out.push({ ok: inn >= 1, text: inn ? `${inn} test judge${inn === 1 ? ' has' : 's have'} logged in (at least 1 needed)` : 'No test judge has logged in yet (at least 1 needed)' }); }
     else out.push({ ok: nj === JUDGES_NEEDED, text: `${nj} of ${JUDGES_NEEDED} judges registered` });
@@ -206,7 +214,8 @@ function mountFinal(ctx) {
   // Board rounds: who answers (and who may pick) on turn t
   function answerersOf(R, t) {
     const T = R.turns && R.turns[t]; if (!T) return [];
-    return R.key === 'normal' ? [T.playerId] : F().players.filter(p => p.hall === T.hall).map(p => p.id);
+    if (T.playerId) return [T.playerId];
+    return F().players.filter(p => p.hall === T.hall).map(p => p.id); // (old team-round data from before 2.8)
   }
   const boardQuestion = (R, t) => (R && R.kind === 'board' && t >= 0 && R.turnQ[t] !== undefined ? R.questions[R.turnQ[t]] : null);
   function buildTurns(k, cfg, players) {
@@ -216,14 +225,71 @@ function mountFinal(ctx) {
         if (A[i]) out.push({ hall: A[i].hall, playerId: A[i].id });
         if (M[i]) out.push({ hall: M[i].hall, playerId: M[i].id });
       }
-    } else for (let t = 0; t < cfg.turns; t++) { out.push({ hall: HALLS[0] }); out.push({ hall: HALLS[1] }); }
+    } else {
+      // Team round: halls alternate; each hall's turns rotate through its members, so everyone gets at least one question
+      const n = teamTurns(cfg, players);
+      for (let t = 0; t < n; t++) {
+        if (A.length) out.push({ hall: HALLS[0], playerId: A[t % A.length].id });
+        if (M.length) out.push({ hall: HALLS[1], playerId: M[t % M.length].id });
+      }
+    }
+    return out;
+  }
+  // Turns per hall in the team round: at least one for every member of the bigger hall
+  function teamTurns(cfg, players) {
+    const big = Math.max(0, ...HALLS.map(h => players.filter(p => p.hall === h).length));
+    return Math.max(cfg.turns, big);
+  }
+  // Speed round order: Angola 1, Mozambique 1, Angola 2, Mozambique 2, ...
+  function speedQueue(ids) {
+    const ps = ids.map(playerOf).filter(Boolean), A = ps.filter(p => p.hall === HALLS[0]), M = ps.filter(p => p.hall === HALLS[1]), out = [];
+    for (let i = 0; i < Math.max(A.length, M.length); i++) { if (A[i]) out.push(A[i].id); if (M[i]) out.push(M[i].id); }
     return out;
   }
   // Self-paced rounds (speed, final stage): each finalist moves through the questions on their own phone
   function selfStart(R, now) {
     R.order = {}; R.prog = {}; R.startedAt = now;
+    if (R.key === 'speed') {
+      // One player at a time. Each player gets R.count questions, spreading them so players share as few as possible.
+      R.queue = speedQueue(R.players); R.cur = 0;
+      const per = Math.min(R.count || R.questions.length, R.questions.length), used = R.questions.map(() => 0);
+      for (const pid of R.queue) {
+        const pick = shuffle(R.questions.map((_, i) => i)).sort((a, b) => used[a] - used[b]).slice(0, per);
+        pick.forEach(i => used[i]++);
+        R.order[pid] = shuffle(pick);
+        R.prog[pid] = { i: 0, qStart: null, done: false, finishedAt: null, skips: 0, startsAt: null, endsAt: null, live: false };
+      }
+      speedBegin(R, 0, now + SPEED_GAP_MS);
+      return;
+    }
     for (const pid of R.players) { R.order[pid] = shuffle(R.questions.map((_, i) => i)); R.prog[pid] = { i: 0, qStart: now, done: false, finishedAt: null, skips: 0 }; }
-    if (R.key === 'speed') R.endsAt = now + R.total * 1000;
+  }
+  function speedBegin(R, k, at) {
+    R.cur = k;
+    const pid = R.queue[k]; if (!pid) { R.endsAt = null; F().run.endsAt = null; return; }
+    const P = R.prog[pid];
+    Object.assign(P, { startsAt: at, qStart: at, endsAt: at + R.total * 1000, live: false });
+    R.endsAt = P.endsAt; F().run.endsAt = P.endsAt;
+  }
+  const speedPlayer = R => (R.key === 'speed' && R.queue ? R.queue[R.cur] || null : null);
+  // Move the speed round on: start the current player's clock, end it on time, then hand over to the next player
+  function speedStep(R, now) {
+    if (R.key !== 'speed' || !R.queue) return false;
+    const pid = speedPlayer(R); if (!pid) return false;
+    const P = R.prog[pid]; let ch = false;
+    if (!P.live && now >= P.startsAt) { P.live = true; ch = true; }
+    if (!P.done && now > P.endsAt + 1500) { P.done = true; P.finishedAt = P.endsAt; ch = true; }
+    if (P.done) { speedBegin(R, R.cur + 1, now + SPEED_GAP_MS); if (speedPlayer(R)) log('System', `Speed round: ${nameOf(pid)} finished. ${nameOf(speedPlayer(R))} is next.`); ch = true; }
+    return ch;
+  }
+  // Can this player answer right now? (speed: only the current player, after "Get ready")
+  function selfTurnError(R, pid, now) {
+    if (R.key !== 'speed' || !R.queue) return null;
+    if (speedPlayer(R) !== pid) return R.prog[pid] && R.prog[pid].done ? 'You have finished this round.' : 'It is not your turn yet. Wait for the player before you to finish.';
+    const P = R.prog[pid];
+    if (now < P.startsAt - 300) return 'Get ready. Your time starts in a moment.';
+    if (now > P.endsAt + 1000) return 'Time is up.';
+    return null;
   }
   const selfCur = (R, pid) => { const P = R.prog && R.prog[pid]; return !P || P.done ? null : R.questions[R.order[pid][P.i]]; };
   function selfAdvance(R, pid, rec, at) {
@@ -231,10 +297,11 @@ function mountFinal(ctx) {
     (R.answers[q.id] || (R.answers[q.id] = {}))[pid] = rec;
     const P = R.prog[pid]; P.i++; P.qStart = at + (R.key === 'final' ? FINAL_GAP_MS : 0);
     if (rec.skipped) P.skips++;
-    if (P.i >= R.questions.length) { P.done = true; P.finishedAt = at; }
+    if (P.i >= (R.order[pid] || R.questions).length) { P.done = true; P.finishedAt = at; }
   }
   function selfFinishIfDone(R) {
     const f = F();
+    if (R.key === 'speed') speedStep(R, Date.now());
     if (f.run.phase === 'running' && R.players.every(pid => R.prog[pid].done)) { f.run.phase = 'locked'; f.run.seq++; log('System', `${R.name}: every finalist has finished.`); return true; }
     return false;
   }
@@ -318,13 +385,13 @@ function mountFinal(ctx) {
       return out;
     }
     const koIdx = roundIndex('knockout'), R = curRound(), meId = viewer.role === 'occupant' ? viewer.id : null;
-    const hide = !priv && f.status === 'live' && koIdx >= 0 && run.r >= koIdx;
+    const hide = !priv && f.status === 'live'; // students and the big screen see no scores until the places are revealed
     out.hideScores = hide;
     const sc = scores(priv), byId = sc.per;
     out.run = { r: run.r, phase: run.phase, t: run.t, seq: run.seq, endsAt: run.endsAt || null, openedAt: run.openedAt || null, revealed: run.revealed || 0, revealAt: run.revealAt || null };
-    out.rounds = f.rounds.map(x => ({ key: x.key, name: x.name, kind: x.kind, desc: ROUND_TYPES[x.key].desc, status: x.status, count: x.questions.length, seconds: x.seconds || null, total: x.total || null, points: x.points || 0,
+    out.rounds = f.rounds.map(x => ({ key: x.key, name: x.name, kind: x.kind, desc: ROUND_TYPES[x.key].desc, status: x.status, count: x.key === 'speed' && x.count ? x.count : x.questions.length, seconds: x.seconds || null, total: x.total || null, points: x.points || 0,
       board: x.board || null, turns: x.turns ? x.turns.length : null, approvals: Object.keys(x.approvals || {}).length, approvedBy: Object.values(x.approvals || {}).map(a => a.name) }));
-    if (R) out.round = { key: R.key, name: R.name, kind: R.kind, desc: ROUND_TYPES[R.key].desc, index: run.r, status: R.status, points: R.points || 0, seconds: R.seconds || null, total: R.total || null, count: R.questions.length, board: R.board || null };
+    if (R) out.round = { key: R.key, name: R.name, kind: R.kind, desc: ROUND_TYPES[R.key].desc, index: run.r, status: R.status, points: R.points || 0, seconds: R.seconds || null, total: R.total || null, count: R.key === 'speed' && R.count ? R.count : R.questions.length, board: R.board || null };
 
     // board rounds
     let who = [], Q = null, ans = {};
@@ -349,6 +416,14 @@ function mountFinal(ctx) {
         out.answeredCount = who.filter(id => ans[id]).length; out.eligibleCount = who.length;
       }
     }
+    // speed round: one player at a time
+    if (R && R.key === 'speed' && R.queue && run.phase !== 'intro') {
+      const cp = speedPlayer(R), CP = cp ? R.prog[cp] : null;
+      out.speed = { total: R.total, per: R.count, gapMs: SPEED_GAP_MS, cur: cp ? R.cur : null,
+        queue: R.queue.map((id, k) => { const P = R.prog[id]; return { name: nameOf(id), hall: (playerOf(id) || {}).hall, me: id === meId, pos: k + 1, done: !!P.done, playing: id === cp, i: P.i, count: (R.order[id] || []).length, skips: P.skips, correct: priv ? (byId[id].rounds[run.r] || {}).correct : undefined }; }),
+        startsAt: CP ? CP.startsAt : null, endsAt: CP ? CP.endsAt : null, live: CP ? !!CP.live : false };
+      if (priv && CP && CP.live && !CP.done) { const q = selfCur(R, cp); if (q) out.speed.q = { text: q.text, options: q.options, answer: q.answer, subject: q.subject, n: CP.i + 1 }; }
+    }
     // knockout (names only for the public)
     if (koIdx >= 0 && f.rounds[koIdx].status !== 'pending') {
       const K = f.rounds[koIdx], shown = priv || !!K.revealedAt || K.status === 'done';
@@ -372,8 +447,9 @@ function mountFinal(ctx) {
         row.playing = (R.players || []).includes(p.id);
         const P = R.prog && R.prog[p.id];
         if (row.playing && P) {
-          row.progress = { i: P.i, count: R.questions.length, done: P.done, skips: P.skips };
-          const showPts = priv || (R.key === 'speed' && (run.phase === 'reveal' || R.status === 'done'));
+          row.progress = { i: P.i, count: (R.order[p.id] || R.questions).length, done: P.done, skips: P.skips };
+          if (R.queue) { const k = R.queue.indexOf(p.id); row.progress.pos = k + 1; row.progress.turn = P.done ? 'done' : k === R.cur ? (P.live ? 'playing' : 'ready') : 'waiting'; }
+          const showPts = priv; // students see no scores until the final reveal
           if (showPts) { const x = s.rounds[run.r] || { correct: 0, pts: 0 }; row.roundCorrect = x.correct; row.roundPts = x.pts; }
         }
       }
@@ -406,7 +482,15 @@ function mountFinal(ctx) {
       if (me && R && R.kind === 'self' && (R.players || []).includes(meId)) {
         m.playing = true;
         const P = R.prog && R.prog[meId];
-        if (P && run.phase === 'running') {
+        if (P && run.phase === 'running' && R.queue) {
+          // speed round: waiting for my turn, getting ready, playing, or done
+          const k = R.queue.indexOf(meId), cur = R.cur, mine = k === cur && !P.done;
+          const q = mine && P.live ? selfCur(R, meId) : null;
+          m.self = { i: P.i, count: (R.order[meId] || []).length, done: P.done, canSkip: true, skips: P.skips, speed: true,
+            turn: P.done ? 'done' : mine ? (P.live ? 'playing' : 'ready') : 'waiting', ahead: Math.max(0, k - cur), pos: k + 1, of: R.queue.length,
+            startsAt: mine ? P.startsAt : null, endsAt: mine ? P.endsAt : null,
+            q: q ? { id: q.id, text: q.text, options: q.options, subject: q.subject, n: P.i + 1 } : null };
+        } else if (P && run.phase === 'running') {
           const q = selfCur(R, meId);
           m.self = { i: P.i, count: R.questions.length, done: P.done, canSkip: R.key === 'speed', skips: P.skips,
             q: q ? { id: q.id, text: q.text, options: q.options, subject: q.subject, n: P.i + 1 } : null,
@@ -425,7 +509,8 @@ function mountFinal(ctx) {
     let changed = false;
     if (R && R.kind === 'board' && run.phase === 'open' && now > run.endsAt + 1500) { run.phase = 'locked'; run.seq++; changed = true; }
     if (R && R.kind === 'self' && run.phase === 'running') {
-      if (R.key === 'speed' && now > R.endsAt + 1500) {
+      if (R.key === 'speed' && R.queue) { while (speedStep(R, now)) { changed = true; if (!speedPlayer(R) || !R.prog[speedPlayer(R)].done) break; } }
+      else if (R.key === 'speed' && now > R.endsAt + 1500) { // (a speed round started before 2.8: everyone at once)
         for (const pid of R.players) { const P = R.prog[pid]; if (!P.done) { P.done = true; P.finishedAt = R.endsAt; changed = true; } }
       }
       if (R.key === 'final') {
@@ -471,6 +556,14 @@ function mountFinal(ctx) {
       if (k === 'final') R.endApprovals = {};
       return R;
     });
+    // Speed round: one player at a time, so give it spare pool questions (if any) to keep players' questions different
+    const SR = f.rounds.find(x => x.key === 'speed');
+    if (SR) {
+      const used = new Set(f.rounds.flatMap(x => x.questions.map(q => q.id)));
+      const want = SR.questions.length * Math.max(0, f.players.length - 1);
+      const extra = drawBalanced(usable.filter(q => !used.has(q.id)), want);
+      SR.questions.push(...extra.map(q => ({ id: q.id, text: q.text, options: q.options.slice(), answer: q.answer, explanation: q.explanation || '', subject: q.subject, source: q.source })));
+    }
     Object.assign(f, { status: 'live', startedAt: new Date().toISOString(), endedAt: null, announcedAt: null, result: null, adjustments: [], log: [], confirm: {}, officialAt: null });
     f.run = { r: 0, phase: 'intro', t: -1, seq: 1, openedAt: null, endsAt: null, revealed: 0, revealAt: null };
     enterRound(0);
@@ -528,7 +621,7 @@ function mountFinal(ctx) {
         if (R.kind === 'self') {
           if (run.phase !== 'intro') fail('This round has already started.');
           selfStart(R, now); run.phase = 'running'; run.openedAt = now; run.endsAt = R.key === 'speed' ? R.endsAt : null;
-          log(by, `${R.name}: started for ${R.players.length} finalists.`); break;
+          log(by, R.key === 'speed' ? `Speed round: started. ${R.queue.length} finalists play one at a time, ${nameOf(R.queue[0])} first.` : `${R.name}: started for ${R.players.length} finalists.`); break;
         }
         fail('This round has no questions.');
       }
@@ -537,6 +630,7 @@ function mountFinal(ctx) {
         if (R.kind === 'self') {
           if (run.phase !== 'running') fail('This round is not running.');
           for (const pid of R.players) { const P = R.prog[pid]; if (!P.done) { P.done = true; P.finishedAt = now; } }
+          if (R.queue) { R.cur = R.queue.length; R.endsAt = null; run.endsAt = null; }
           run.phase = 'locked'; log(by, `${R.name}: finished the round for everyone.`); break;
         }
         fail('Nothing to lock.');
@@ -611,7 +705,7 @@ function mountFinal(ctx) {
     const f = F(), me = req.occupant, run = f.run, R = curRound();
     if (f.status !== 'live' || !R || R.kind !== 'board') return res.status(409).json({ error: 'There is no number to pick right now.' });
     if (run.phase !== 'pick') return res.status(409).json({ error: 'A number has already been picked for this turn.' });
-    if (!answerersOf(R, run.t).includes(me.id)) return res.status(403).json({ error: R.key === 'team' ? 'It is the other hall\'s turn to pick.' : 'It is not your turn to pick.' });
+    if (!answerersOf(R, run.t).includes(me.id)) return res.status(403).json({ error: 'It is not your turn to pick.' });
     try { doPick(R, req.body?.n, me.fullName, me.id); } catch (e) { return res.status(e.code || 500).json({ error: e.message }); }
     run.seq++; saveDb(); res.json({ ok: true });
   });
@@ -622,7 +716,7 @@ function mountFinal(ctx) {
     if (R.kind === 'board') {
       const Q = boardQuestion(R, run.t);
       if (!Q) return res.status(409).json({ error: 'There is no question open right now.' });
-      if (!answerersOf(R, run.t).includes(me.id)) return res.status(403).json({ error: R.key === 'team' ? 'This question belongs to the other hall.' : 'This question belongs to another finalist.' });
+      if (!answerersOf(R, run.t).includes(me.id)) return res.status(403).json({ error: 'This question belongs to another finalist.' });
       if (String(req.body?.questionId) !== Q.id) return res.status(409).json({ error: 'That question has closed. The quizmaster has moved on.' });
       if (run.phase !== 'open' || now > run.endsAt + 1000) return res.status(409).json({ error: run.phase === 'shown' ? 'Wait for the timer to start.' : 'Time is up for this question.' });
       if (run.readUntil && now < run.readUntil - 300) return res.status(409).json({ error: 'Read the question first. You can answer when the countdown starts.' });
@@ -638,8 +732,9 @@ function mountFinal(ctx) {
       if (run.phase !== 'running') return res.status(409).json({ error: run.phase === 'intro' ? 'Wait for the quizmaster to start the round.' : 'This round has finished.' });
       const q = selfCur(R, me.id), P = R.prog[me.id];
       if (!q) return res.status(409).json({ error: 'You have finished this round.' });
+      const te = selfTurnError(R, me.id, now); if (te) return res.status(409).json({ error: te });
       if (String(req.body?.questionId) !== q.id) return res.status(409).json({ error: 'That question has already moved on.', moved: true });
-      if (R.key === 'speed' && now > R.endsAt + 1000) return res.status(409).json({ error: 'Time is up.' });
+      if (R.key === 'speed' && !R.queue && now > R.endsAt + 1000) return res.status(409).json({ error: 'Time is up.' });
       if (R.key === 'final' && now > P.qStart + R.seconds * 1000 + 1000) return res.status(409).json({ error: 'Time is up for this question.', moved: true });
       if (isNaN(n) || n < 0 || n >= q.options.length) return res.status(400).json({ error: 'Invalid option.' });
       if (R.key === 'final' && now < P.qStart - 300) return res.status(409).json({ error: 'Wait for the next question.' });
@@ -654,6 +749,7 @@ function mountFinal(ctx) {
     if (f.status !== 'live' || !R || R.key !== 'speed' || run.phase !== 'running' || !(R.players || []).includes(me.id)) return res.status(409).json({ error: 'You can only skip in the speed round.' });
     const q = selfCur(R, me.id), P = R.prog[me.id];
     if (!q) return res.status(409).json({ error: 'You have finished this round.' });
+    const te = selfTurnError(R, me.id, now); if (te) return res.status(409).json({ error: te });
     if (String(req.body?.questionId) !== q.id) return res.status(409).json({ error: 'That question has already moved on.', moved: true });
     selfAdvance(R, me.id, { o: null, skipped: true, ms: Math.max(0, now - P.qStart), at: new Date(now).toISOString() }, now);
     selfFinishIfDone(R);
@@ -673,7 +769,7 @@ function mountFinal(ctx) {
         lockIfAllAnswered(); run.seq++; saveDb(); return res.json({ ok: true, forfeited: true });
       }
     }
-    if (R.kind === 'self' && run.phase === 'running' && (R.players || []).includes(me.id) && selfCur(R, me.id)) {
+    if (R.kind === 'self' && run.phase === 'running' && (R.players || []).includes(me.id) && selfCur(R, me.id) && !selfTurnError(R, me.id, now)) {
       const P = R.prog[me.id];
       selfAdvance(R, me.id, { o: null, left: true, ms: Math.max(0, now - P.qStart), at: new Date(now).toISOString() }, now);
       if (p) p.leaves = (p.leaves || 0) + 1;
@@ -1040,8 +1136,7 @@ function mountFinal(ctx) {
       const ids = answerersOf(R, run.t), bots = ids.filter(isBot);
       if (bots.length) {
         const key = `pick:${f.startedAt}:${run.r}:${run.t}`;
-        // in the team round a person in that hall gets about 10 seconds to pick first
-        const wait = R.key === 'team' && ids.length > bots.length ? 10000 : 2500 + hrand(key) * 3000;
+        const wait = 2500 + hrand(key) * 3000;
         if (!botDue.has(key)) botDue.set(key, now + wait);
         else if (now >= botDue.get(key)) {
           const free = []; for (let n = 1; n <= R.board; n++) if (!R.picks[n]) free.push(n);
@@ -1061,7 +1156,7 @@ function mountFinal(ctx) {
       for (const pid of (R.players || []).filter(isBot)) {
         const P = R.prog[pid]; if (!P || P.done) continue;
         const q = selfCur(R, pid); if (!q) continue;
-        if (R.key === 'speed' && now > R.endsAt) continue;
+        if (R.key === 'speed' && (R.queue ? selfTurnError(R, pid, now) || !P.live : now > R.endsAt)) continue;
         const wait = R.key === 'speed' ? 2000 + hrand('s' + pid + q.id) * 3500 : 3000 + hrand('s' + pid + q.id) * Math.min(9000, R.seconds * 500);
         if (now - P.qStart < wait) continue;
         if (R.key === 'speed' && hrand('k' + pid + q.id) < 0.1) selfAdvance(R, pid, { o: null, skipped: true, ms: now - P.qStart, at: ts }, now);

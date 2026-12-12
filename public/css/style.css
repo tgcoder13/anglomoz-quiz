@@ -923,3 +923,20 @@ body.screen-mode .stripe,body.screen-mode footer{display:none}
 @keyframes fsLock{0%{transform:scale(1)}40%{transform:scale(1.05);box-shadow:0 0 0 6px #FCD116}100%{transform:scale(1)}}
 @keyframes fsUp{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.fs-q.shake,.fs-clock.hot,.fs-read{animation:none}}
+/* v2.8: speed round one player at a time */
+.fs-nowplay{margin:12px 0;padding:16px;border-radius:14px;background:#15161a;border:2px solid #383943;border-left-width:8px}
+.fs-nowplay.Angola{border-left-color:#D21034}.fs-nowplay.Mozambique{border-left-color:#0a9b77}
+.fs-nowplay .nm{font-size:1.6rem;font-weight:900;margin:4px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fs-grid.big .fs-nowplay .nm{font-size:2.6rem}
+.fs-jq{margin-top:12px;padding:10px 12px;border-radius:10px;background:#0f1013;border:1px dashed #383943;display:grid;gap:4px}
+.fs-squeue{display:grid;gap:6px;margin-top:10px}
+.fs-sq{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:#1b1c21;border:1px solid #383943}
+.fs-sq .n{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#2a2b31;font-weight:800;font-size:.8rem;flex:none}
+.fs-sq.Angola .n{background:#D21034;color:#fff}.fs-sq.Mozambique .n{background:#0a9b77;color:#fff}
+.fs-sq .nm{flex:1;min-width:0;font-weight:700}
+.fs-sq .st{margin-left:auto;white-space:nowrap}
+.fs-sq.cur{border-color:#FCD116;background:#2a2205}
+.fs-sq.done{opacity:.7}
+.fs-sq.me{box-shadow:0 0 0 2px #3b8fdb inset}
+.fs-bigcount{margin:14px auto;width:130px;height:130px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:6px solid #FCD116;background:#2a2205;animation:fsHeart 1s ease-in-out infinite}
+.fs-bigcount b{font-size:4rem;color:#fff;font-variant-numeric:tabular-nums}

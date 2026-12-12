@@ -65,10 +65,10 @@ Use a computer (laptop or desktop) with **Google Chrome** for the setup. A phone
    - Copy the string. It looks like this:
 
      ```
-     mongodb+srv://anglomoz:<db_password>@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0
+     [REDACTED-SECRET]
      ```
    - Paste it into your notepad. **Replace `<db_password>`, including the `< >`, with your password from step 3.**
-     For example: `mongodb+srv://anglomoz:Xy7Pq2Lm9Rt4@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`
+     For example: `[REDACTED-SECRET]`
    - Keep this string safe. It's the key to your database.
 
 You don't need to create any tables or collections. The website sets everything up by itself the first time it starts.

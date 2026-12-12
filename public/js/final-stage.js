@@ -51,21 +51,22 @@
       let tag = '';
       if (p.out) tag = '<span class="fs-tag out">Knocked out</span>';
       if (R && R.kind === 'board' && p.playing) {
-        if (ph === 'pick') tag = `<span class="fs-tag wait">${R.key === 'team' ? 'Team picking' : 'Picking'}</span>`;
+        if (ph === 'pick') tag = '<span class="fs-tag wait">Picking</span>';
         else if (q && ph === 'reveal') tag = `<span class="fs-tag ${p.result}">${p.result === 'right' ? 'Right' : p.result === 'wrong' ? 'Wrong' : p.left ? 'Left page' : 'No answer'}${p.choice !== undefined && p.choice !== null ? ' (' + letter(p.choice) + ')' : ''}</span>`;
         else if (q && p.choice !== undefined) tag = `<span class="fs-tag ans">${p.left ? 'Left page' : 'Picked ' + letter(p.choice)}${p.ms !== undefined && !p.left ? ' &middot; ' + (p.ms / 1000).toFixed(1) + 's' : ''}</span>`;
         else if (q) tag = p.answered ? '<span class="fs-tag ans">Locked in</span>' : (ph === 'open' ? '<span class="fs-tag wait">Thinking</span>' : '<span class="fs-tag">Answering</span>');
       }
       if (R && R.kind === 'self' && p.progress) {
         const pr = p.progress;
-        tag = `<span class="fs-tag ${pr.done ? 'right' : 'ans'}">${pr.done ? 'Done' : `${pr.i + 1}/${pr.count}`}${p.roundCorrect !== undefined ? ` &middot; ${p.roundCorrect} right` : ''}</span>`;
+        tag = pr.turn === 'waiting' ? `<span class="fs-tag">Plays ${ord(pr.pos)}</span>` : pr.turn === 'ready' ? '<span class="fs-tag wait">Get ready</span>'
+          : `<span class="fs-tag ${pr.done ? 'right' : 'ans'}">${pr.done ? 'Done' : `${pr.i + 1}/${pr.count}`}${p.roundCorrect !== undefined ? ` &middot; ${p.roundCorrect} right` : ''}</span>`;
       }
       if (R && R.key === 'final' && !p.playing && !p.out) tag = '<span class="fs-tag out">Watching</span>';
       return `<div class="fs-player ${p.hall} ${p.me ? 'me' : ''} ${p.out ? 'dimmed' : ''}">
         <span class="fs-rank">${p.rank || initials(p.name).slice(0, 1)}</span>
         <span class="fs-pname">${esc(p.name)}${p.me ? ' <span class="chip ok">You</span>' : ''}<span class="dim small"> ${HALL_SHORT[p.hall] || ''}${p.leaves && opts.priv ? ' &middot; left page ' + p.leaves + 'x' : ''}</span></span>
         ${tag}${p.individual !== undefined ? `<b class="fs-ppts" title="Points from the Normal, Team and Speed rounds">${num(p.individual)}</b>` : ''}${opts.priv && R && R.key === 'final' && p.playing ? `<b class="fs-ppts" title="Final stage points" style="color:#8cc4f5">${num(p.finalPts)}</b>` : ''}</div>`;
-    }).join('')}</div><div class="dim small" style="margin-top:6px">${st.hideScores ? 'Scores stay hidden from the knockout until the final reveal.' : 'Ranked by points from the Normal, Team and Speed rounds.'}${opts.priv && R && R.key === 'final' ? ' Blue: final stage points (judges and admins only).' : ''}</div>`;
+    }).join('')}</div><div class="dim small" style="margin-top:6px">${st.hideScores ? 'Scores stay hidden until the final reveal.' : 'Ranked by points from the Normal, Team and Speed rounds.'}${opts.priv && R && R.key === 'final' ? ' Blue: final stage points (judges and admins only).' : ''}</div>`;
   }
 
   /* ---------- board rounds (Normal, Team) ---------- */
@@ -75,14 +76,14 @@
     const canPick = opts.onAnswer && me.canPick;
     let head;
     if (ph === 'intro') head = `<b>${b.turns} turns</b> on a board of ${b.size}. ${b.next ? `First up: ${whoLine(b.next, R)}` : ''}`;
-    else if (ph === 'pick') head = canPick ? `<b class="gold">Your ${R.key === 'team' ? 'team\'s ' : ''}turn! Tap a number.</b>` : `${whoLine(c, R)} ${c && c.name ? 'is' : 'are'} choosing a number&hellip;`;
-    else head = `Number <b>${c && c.n}</b> &middot; ${whoLine(c, R)} ${R.key === 'team' ? 'answer' : 'answers'}`;
+    else if (ph === 'pick') head = canPick ? `<b class="gold">Your turn${R.key === 'team' ? ' for ' + esc(c.hall) + ' Hall' : ''}! Tap a number.</b>` : `${whoLine(c, R)} ${c && c.name ? 'is' : 'are'} choosing a number&hellip;`;
+    else head = `Number <b>${c && c.n}</b> &middot; ${whoLine(c, R)} ${c && c.name ? 'answers' : 'answer'}`;
     const cells = Array.from({ length: b.size }, (_, i) => {
       const n = i + 1, p = b.picks[n];
       if (p) {
         const cur = c && c.n === n && ph !== 'pick';
-        const res = p.done ? (R.key === 'team' ? `${p.right}/${p.of}` : (p.right ? 'Right' : 'Wrong')) : (cur ? 'Now' : '');
-        return `<div class="fs-cell picked ${p.hall} ${cur ? 'cur' : ''} ${p.done ? (p.right ? 'ok' : 'no') : ''}" title="${esc(p.name)}"><span class="cn">${n}</span><span class="cw">${esc(R.key === 'team' ? HALL_SHORT[p.hall] : initials(p.name))}</span>${res ? `<span class="cr">${res}</span>` : ''}</div>`;
+        const res = p.done ? (p.of > 1 ? `${p.right}/${p.of}` : (p.right ? 'Right' : 'Wrong')) : (cur ? 'Now' : '');
+        return `<div class="fs-cell picked ${p.hall} ${cur ? 'cur' : ''} ${p.done ? (p.right ? 'ok' : 'no') : ''}" title="${esc(p.name)}"><span class="cn">${n}</span><span class="cw">${esc(p.name && !/ Hall$/.test(p.name) ? initials(p.name) : HALL_SHORT[p.hall])}</span>${res ? `<span class="cr">${res}</span>` : ''}</div>`;
       }
       return canPick ? `<button class="fs-cell free can" data-pick="${n}">${n}</button>` : `<div class="fs-cell free">${n}</div>`;
     }).join('');
@@ -111,11 +112,11 @@
     };
     let note = '';
     if (me.player) {
-      if (!me.playing) note = R.key === 'team' ? 'This question belongs to the other hall. Watch and wait for your team\'s turn.' : `This is ${c && c.name ? esc(c.name) + '\u2019s' : 'another finalist\u2019s'} question. Wait for your turn.`;
+      if (!me.playing) note = `This is ${c && c.name ? esc(c.name) + '\u2019s' : 'another finalist\u2019s'} question. Wait for your turn.`;
       else if (me.answer && me.answer.left) note = 'You left the Final page, so this question was forfeited.';
       else if (me.answer && ph !== 'reveal') note = `Your answer <b>${letter(me.answer.o)}</b> is locked in.`;
       else if (ph === 'shown') note = 'Read the question. You can answer when the timer starts.';
-      else if (ph === 'open' && !me.answer) note = ru ? 'Read the question. The countdown starts in a moment.' : '<b>Tap your answer now.</b> You cannot change it after tapping.';
+      else if (ph === 'open' && !me.answer) note = ru ? 'Read the question. The countdown starts in a moment.' : '<b>Tap your answer, then confirm it.</b> You cannot change it after you lock it in.';
       else if (ph === 'locked' && !me.answer) note = 'Time is up. No answer was recorded for you.';
       else if (ph === 'reveal') note = myPick === null || myPick === undefined ? 'No answer from you this time.' : myPick === q.answer ? '<b>Correct!</b>' : 'Not this time.';
     }
@@ -125,9 +126,46 @@
       ${ru ? `<div class="fs-read" data-until="${ru}"><span>Get ready</span><b>${Math.ceil((ru - serverNow()) / 1000)}</b><span>seconds to read</span></div>` : ''}
       <div class="fs-qtext">${esc(q.text)}</div>
       <div class="fs-opts">${q.options.map(opt).join('')}</div>
+      ${canAnswer ? sureBox() : ''}
       ${note ? `<div class="fs-note">${note}</div>` : ''}
       ${q.explanation && ph === 'reveal' ? `<div class="fs-expl">${esc(q.explanation)}</div>` : ''}
       <div class="dim small" style="margin-top:10px">${st.answeredCount} of ${st.eligibleCount} locked in${opts.priv && ph !== 'reveal' ? ' &middot; correct answer: <b>' + letter(q.answer) + '</b> (only admins and judges see this)' : ''}</div>
+    </div>`;
+  }
+
+  const sureBox = () => '<div class="fs-sure" hidden><div><b>Lock in <span data-sure-l></span>?</b><div class="small">You cannot change it after this.</div></div><div class="row" style="gap:8px"><button class="btn ghost" data-sure-no>Change</button><button class="btn primary lg" data-sure-yes>Yes, lock it in</button></div></div>';
+
+  /* ---------- Speed round: one player at a time ---------- */
+  const ord = n => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+  // The finalist's own phone before their turn: how many are before them / get-ready countdown
+  function speedWait(st) {
+    const s = st.me.self, R = st.round;
+    if (s.turn === 'ready') return `<div class="fs-intro fs-getready"><div class="fs-phase open">Speed round &middot; your turn</div><h2>Get ready!</h2>
+      <div class="fs-bigcount" data-until="${s.startsAt}"><b>${Math.max(1, Math.ceil((s.startsAt - serverNow()) / 1000))}</b></div>
+      <p class="muted">You have <b>${mmss(R.total)}</b> for up to <b>${s.count}</b> questions. Tap an answer to move straight on, or skip.</p></div>`;
+    return `<div class="fs-intro"><div class="fs-phase intro">Speed round</div><h2>${s.ahead === 1 ? 'You are next' : `You play ${ord(s.pos)}`}</h2>
+      <p class="muted">${s.ahead === 1 ? 'Stay on this page. Your turn starts as soon as the current player finishes.' : `${s.ahead} players go before you. Stay on this page; your turn starts automatically.`}</p></div>`;
+  }
+  // Everyone else (big screen, judges, other finalists): who is playing now, their clock and the order
+  function speedBoard(st, opts) {
+    const S = st.speed, R = st.round, ph = st.run.phase;
+    if (!S) return '';
+    const cur = S.cur !== null ? S.queue[S.cur] : null, ready = cur && !S.live && S.startsAt > serverNow();
+    const clock = cur && ph === 'running' ? `<div class="fs-clock" data-ends="${S.endsAt}" data-total="${S.total}" data-mmss="1" data-start="${S.startsAt}">${mmss(ready ? S.total : Math.max(0, Math.ceil((S.endsAt - st.serverNow) / 1000)))}</div>` : `<div class="fs-clock idle">${ph === 'running' ? 'Next' : 'Done'}</div>`;
+    const now = cur && ph === 'running' ? `<div class="fs-nowplay ${cur.hall}">
+        <div class="dim small">${ready ? 'Up next' : 'Now playing'} &middot; player ${cur.pos} of ${S.queue.length}</div>
+        <div class="nm">${esc(cur.name)} ${hallTag(cur.hall)}</div>
+        ${ready ? `<div class="fs-read" data-until="${S.startsAt}"><span>Starts in</span><b>${Math.max(1, Math.ceil((S.startsAt - serverNow()) / 1000))}</b><span>seconds</span></div>`
+          : `<div class="fs-bar"><div data-bar="${S.endsAt}" data-total="${S.total}" style="width:100%"></div></div><div class="small" style="margin-top:6px">Question ${Math.min(cur.i + 1, cur.count)} of ${cur.count}${cur.skips ? ` &middot; ${cur.skips} skipped` : ''}${opts.priv && cur.correct !== undefined ? ` &middot; <b class="gold">${cur.correct} right</b>` : ''}</div>`}
+        ${opts.priv && S.q ? `<div class="fs-jq"><div class="dim small">Their question now (judges only)</div><b>${esc(S.q.text)}</b><div class="small">${S.q.options.map((o, i) => `<span class="${i === S.q.answer ? 'gold' : 'dim'}">${letter(i)}. ${esc(o)}</span>`).join(' &nbsp; ')}</div></div>` : ''}
+      </div>` : '';
+    return `<div class="fs-q">
+      <div class="fs-qhead"><div><div class="fs-phase ${ph === 'running' ? 'open' : 'reveal'}">${phaseLabel(st)}</div><div class="dim small">Speed round &middot; one player at a time &middot; ${mmss(S.total)} each</div></div>${clock}</div>
+      ${now}
+      <div class="fs-squeue">${S.queue.map(p => `<div class="fs-sq ${p.hall} ${p.playing && ph === 'running' ? 'cur' : ''} ${p.done ? 'done' : ''} ${p.me ? 'me' : ''}"><span class="n">${p.pos}</span><span class="nm">${esc(p.name)}${p.me ? ' <span class="chip ok">You</span>' : ''}</span><span class="dim small">${HALL_SHORT[p.hall] || ''}</span>
+        <span class="st small">${p.done ? `Finished${opts.priv && p.correct !== undefined ? ` &middot; <b class="gold">${p.correct} right</b>` : ''}` : p.playing && ph === 'running' ? '<b>Playing</b>' : 'Waiting'}</span></div>`).join('')}</div>
+      ${ph === 'locked' ? '<p class="dim small center" style="margin-top:12px">Every player has finished. The judges will close the round.</p>' : ''}
+      ${!opts.priv ? '<p class="dim small center" style="margin-top:10px">Scores stay secret until the final reveal.</p>' : ''}
     </div>`;
   }
 
@@ -146,13 +184,14 @@
       <div class="fs-qtext">${esc(s.q.text)}</div>
       ${gap ? `<div class="fs-gap" data-until="${gap}"><div class="stamp">${s.i ? 'LOCKED IN' : 'GET READY'}</div><div class="small">Question ${s.q.n} of ${s.count} in <b>${Math.ceil((gap - serverNow()) / 1000)}</b></div></div>` : ''}
       <div class="fs-opts ${gap ? 'veiled' : ''}">${s.q.options.map((o, i) => `<button class="fs-opt" data-sopt="${i}" data-q="${s.q.id}" ${gap ? `disabled data-enable-at="${gap}"` : ''}><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`).join('')}</div>
-      ${R.key === 'final' ? `<div class="fs-sure" hidden><div><b>Lock in <span data-sure-l></span>?</b><div class="small">You cannot change it after this.</div></div><div class="row" style="gap:8px"><button class="btn ghost" data-sure-no>Change</button><button class="btn primary lg" data-sure-yes>Yes, lock it in</button></div></div>` : ''}
+      ${R.key === 'final' ? sureBox() : ''}
       ${s.canSkip ? `<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" data-skip="${s.q.id}">Skip this question &rarr;</button></div>` : ''}
       <div class="dim small" style="margin-top:10px">${R.key === 'speed' ? 'Tap an answer to move straight to the next question. Skipped questions do not come back.' : `${R.seconds} seconds per question. Tap an answer, then confirm it. If time runs out, the next question appears.`}</div>
     </div>`;
   }
   function selfBoard(st, opts) {
     const R = st.round, ph = st.run.phase, rows = st.players.filter(p => p.playing);
+    if (R.key === 'speed' && st.speed) return speedBoard(st, opts);
     const clock = ph === 'running' && R.key === 'speed' ? `<div class="fs-clock" data-ends="${st.run.endsAt}" data-total="${R.total}" data-mmss="1">${mmss(Math.max(0, Math.ceil((st.run.endsAt - st.serverNow) / 1000)))}</div>` : `<div class="fs-clock idle">${ph === 'running' ? 'Live' : 'Done'}</div>`;
     const showRes = R.key === 'speed' && (ph === 'reveal' || R.status === 'done');
     const sorted = showRes ? rows.slice().sort((a, b) => (b.roundPts || 0) - (a.roundPts || 0)) : rows;
@@ -192,7 +231,7 @@
   function roundIntro(st) {
     const R = st.round;
     const facts = R.kind === 'board' ? [`<b>${R.board}</b> numbers on the board`, `<b>${st.rounds[R.index].turns}</b> turns`, `<b>${R.seconds}s</b> per question`, `${pts(R.points)} per correct answer`]
-      : R.key === 'speed' ? [`<b>${R.count}</b> questions`, `<b>${mmss(R.total)}</b> in total`, 'Skipping allowed', `${pts(R.points)} per correct answer`]
+      : R.key === 'speed' ? ['<b>One player at a time</b>', `<b>${R.count}</b> questions each`, `<b>${mmss(R.total)}</b> per player`, 'Skipping allowed', `${pts(R.points)} per correct answer`]
       : [`<b>${R.count}</b> questions each`, `<b>${R.seconds}s</b> per question`, 'No skipping', 'Scores stay secret until the reveal'];
     return `<div class="fs-intro">
       <div class="fs-phase intro">Round ${R.index + 1} of ${st.rounds.length}</div>
@@ -200,8 +239,13 @@
       <p class="muted" style="max-width:640px;margin:0 auto">${esc(R.desc)}</p>
       <div class="fs-facts">${facts.map(f => `<span>${f}</span>`).join('')}</div>
       ${R.key === 'final' && st.knockout ? `<div class="fs-facts" style="margin-top:14px">${st.knockout.advance.map(p => `<span><b>${esc(p.name)}</b> ${HALL_SHORT[p.hall]}</span>`).join('')}</div>` : ''}
-      <p class="dim small" style="margin-top:14px">${R.kind === 'board' ? 'The judges will call the first turn shortly.' : 'The judges will start the round for everyone at the same moment.'}</p>
+      <p class="dim small" style="margin-top:14px">${R.kind === 'board' ? 'The judges will call the first turn shortly.' : R.key === 'speed' ? `Order: ${speedOrder(st)}. When the judges start the round, each player goes straight after the one before.` : 'The judges will start the round for everyone at the same moment.'}</p>
     </div>`;
+  }
+  function speedOrder(st) {
+    const P = (st.players || []).filter(p => !p.out), A = P.filter(p => p.hall === 'Angola'), M = P.filter(p => p.hall === 'Mozambique'), out = [];
+    for (let i = 0; i < Math.max(A.length, M.length); i++) { if (A[i]) out.push(A[i]); if (M[i]) out.push(M[i]); }
+    return out.map((p, i) => `${i + 1}. ${esc(p.name)}${p.me ? ' (you)' : ''}`).join(', ');
   }
   function approvalLine(n, st, names) {
     return `<div class="fs-approve"><b>${n} of ${st.approvalsNeeded}</b> judge approvals needed${names && names.length ? ` &middot; approved by ${names.map(esc).join(', ')}` : ''}<div class="fs-dots">${Array.from({ length: st.judgesNeeded }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div></div>`;
@@ -367,11 +411,12 @@
     else if (R && R.key === 'knockout') main = knockoutView(st);
     else if (ph === 'intro') main = roundIntro(st);
     else if (R && R.kind === 'board') main = st.question ? questionPanel(st, opts) + '<div style="height:16px"></div>' + boardView(st, opts, true) : boardView(st, opts);
-    else if (R && R.kind === 'self') main = opts.onAnswer && st.me && st.me.self && ph === 'running' ? selfMine(st) : selfBoard(st, opts);
+    else if (R && R.kind === 'self') main = selfActive(st, opts) ? (st.me.self.speed && st.me.self.turn === 'ready' ? speedWait(st) : selfMine(st))
+      : (opts.onAnswer && st.me && st.me.self && st.me.self.speed && st.me.self.turn === 'waiting' && ph === 'running' ? speedWait(st) + '<div style="height:14px"></div>' : '') + selfBoard(st, opts);
     else main = '<div class="fs-intro"><p class="muted">Waiting for the judges.</p></div>';
     if (R && R.key === 'final' && ph === 'locked' && !(opts.onAnswer && st.me && st.me.self && !st.me.self.done)) main = selfBoard(st, opts);
     // A finalist answering in a self-paced round gets a focused screen (no scoreboard to distract)
-    if (opts.onAnswer && st.me && st.me.self && !st.me.self.done && ph === 'running') return `${roundStrip(st)}<div class="fs-stage card">${main}</div>`;
+    if (selfActive(st, opts)) return `${roundStrip(st)}<div class="fs-stage card">${main}</div>`;
     if (opts.compact) return `${roundStrip(st)}${hallBoard(st)}<div class="fs-main-only">${main}</div>`;
     return `${roundStrip(st)}<div class="fs-grid ${opts.big ? 'big' : ''}">
       <div class="fs-stage card">${main}</div>
@@ -379,9 +424,14 @@
       ${st.status === 'ended' || ph === 'summary' ? `<div class="card" style="margin-top:14px"><b>Round by round (hall points)</b>${breakdown(st)}</div>` : ''}
       ${opts.big ? '' : adjustments(st)}`;
   }
+  // A finalist who is answering right now (or about to, in the speed round) gets a focused screen
+  function selfActive(st, opts) {
+    const s = st.me && st.me.self;
+    return !!(opts.onAnswer && s && !s.done && st.run && st.run.phase === 'running' && st.round && st.round.kind === 'self' && (!s.speed || s.turn !== 'waiting'));
+  }
   // Redraw key for a finalist in a self-paced round: only their own question matters
   function focusKey(st) {
-    if (st.me && st.me.self && !st.me.self.done && st.run && st.run.phase === 'running') return JSON.stringify(['focus', st.me.self, st.run.r]);
+    if (selfActive(st, { onAnswer: true })) return JSON.stringify(['focus', st.me.self, st.run.r]);
     return null;
   }
 

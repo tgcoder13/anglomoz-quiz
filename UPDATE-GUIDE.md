@@ -63,6 +63,19 @@ Your cron-job.org pinger does not need any change: `/healthz` is the same.
 
 ---
 
+## What changes in version 2.8: the speed and team rounds
+
+- **Speed round:** finalists now play **one at a time**, alternating halls (Angola 1, Mozambique 1, Angola 2, ...).
+  The judges press Start once. Each player gets a 6-second "Get ready", then their own time, and the next player starts only when the current one has finished.
+  Plan about **16 minutes** for 10 finalists at 1:30 each (you can shorten the time in Final → Rounds).
+- **Team round:** each turn goes to the **next member** of the hall, who picks and answers alone. Every finalist gets a question, and the points go to their own score.
+- **Scores are secret** for students and on the big screen until the judges reveal the places. Judges and admins still see them live.
+- **Normal and Team rounds:** finalists tap an answer, then press **Yes, lock it in**.
+
+After updating, press Ctrl + F5 and run one test Final (Final → Live → Set up a test run) to see the new speed round.
+
+---
+
 ## What changes in version 2.7: the judges run the Final
 
 ### Who does what on the day

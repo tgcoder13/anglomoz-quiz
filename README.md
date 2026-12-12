@@ -14,6 +14,18 @@ A quiz competition website with two portals:
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 2.8: speed round one at a time, individual team round, secret scores
+- **Speed round, one player at a time.** Order: Angola 1, Mozambique 1, Angola 2, Mozambique 2, ... Each player gets the full time
+  (default 1:30). The next player starts automatically after a 6-second "Get ready", and only after the current one finishes (time up or
+  all questions done). Waiting players see their place in the queue; they cannot answer. Spare pool questions are added to the speed
+  round so players get different questions (they overlap only if the pool runs short). A server heartbeat (every 0.4 s) hands over turns on time.
+  With 10 finalists the speed round takes about 16 minutes.
+- **Team round, individual turns.** The halls alternate, and each hall's turns rotate through its members. That finalist picks and answers alone,
+  and the points go to their own score (counted for the knockout). Turns per hall are raised automatically to the size of the bigger hall.
+- **Scores secret until the reveal.** During the live Final, students, finalists, the home page and the big screen get no points at all
+  (no hall totals, player points, adjustment points or speed results). Judges and admins still see everything. Everything shows once the places are revealed.
+- **"Are you sure?" in the Normal and Team rounds too** (tap, then "Yes, lock it in"). The speed round stays one tap per answer.
+
 ## What's new in version 2.7: the judges run the Final, live sync, more pressure
 - **Judges run the day.** Any judge can press every Final button on `/judge` (start the Final, next turn, pick for a finalist, start timer,
   reveal, end round, next round). `POST /api/judge/final/control`. Hall admins only nominate, press Ready, watch and confirm;

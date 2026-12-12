@@ -64,11 +64,11 @@
       }
       extra = `<div class="dim small" style="margin-top:8px">Turn ${Math.max(0, B.turn + (ph === 'intro' ? 0 : 1))} of ${B.turns} &middot; ${Object.keys(B.picks).length} of ${B.size} numbers used</div>`;
     } else if (R && R.kind === 'self') {
-      if (ph === 'intro') { primary = `<button class="btn primary lg" data-act="open">Start the ${esc(R.name)} for everyone</button>`; secondary = R.key === 'speed' ? sk : ''; }
+      if (ph === 'intro') { primary = `<button class="btn primary lg" data-act="open">${R.key === 'speed' ? 'Start the Speed round (one player at a time)' : `Start the ${esc(R.name)} for everyone`}</button>`; secondary = R.key === 'speed' ? sk : ''; }
       else if (ph === 'running') {
-        primary = `<div class="final-q wait" style="margin:0">${R.key === 'speed' ? 'The speed round is running on every finalist\u2019s phone. It ends by itself when the time is up or everyone has finished.' : 'The finalists are answering on their phones. When all have finished, the judges press End quiz.'}</div>`;
+        primary = `<div class="final-q wait" style="margin:0">${R.key === 'speed' ? `The speed round runs by itself: one player at a time, Angola and Mozambique alternating. Each player gets ${FinalStage.mmss(R.total || 0)}; the next one starts automatically when the current one finishes.${st.speed && st.speed.cur !== null ? ` Now: <b>${esc(st.speed.queue[st.speed.cur].name)}</b> (player ${st.speed.cur + 1} of ${st.speed.queue.length}).` : ''}` : 'The finalists are answering on their phones. When all have finished, the judges press End quiz.'}</div>`;
         secondary = '<button class="btn ghost sm" data-act="lock" data-confirm="1">Finish the round now</button>';
-      } else if (ph === 'locked') primary = R.key === 'speed' ? '<button class="btn primary lg" data-act="reveal">Reveal the speed round results</button>' : `<div class="final-q wait">All finished. Waiting for the judges to press <b>End quiz</b>: ${st.endQuiz.approvals} of ${st.approvalsNeeded}.</div>`;
+      } else if (ph === 'locked') primary = R.key === 'speed' ? '<button class="btn primary lg" data-act="reveal">Close the speed round</button><div class="dim small" style="margin-top:6px">Only judges and admins see the speed results. Students see scores at the final reveal.</div>' : `<div class="final-q wait">All finished. Waiting for the judges to press <b>End quiz</b>: ${st.endQuiz.approvals} of ${st.approvalsNeeded}.</div>`;
       else if (ph === 'reveal') primary = `<button class="btn primary lg" data-act="endRound">End ${esc(R.name)}</button>`;
     } else if (R && R.key === 'knockout') {
       if (ph === 'intro') primary = '<button class="btn primary lg" data-act="reveal">Reveal who goes through</button><div class="dim small" style="margin-top:6px">Only the names are shown to everyone. The judges can see the points.</div>';

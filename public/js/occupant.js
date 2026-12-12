@@ -378,6 +378,16 @@ async function renderFinal() {
     catch (e) { if (!/moved on/i.test(e.message)) toast(e.message, 'error', 4000); }
     sending = false; finalMount && finalMount.refresh();
   };
+  // "Are you sure?" (the clock keeps running). Without a confirm box (speed round) the tap answers straight away.
+  const askSure = (b, sel, send, o) => {
+    const sure = b.closest('.fs-q') && b.closest('.fs-q').querySelector('.fs-sure');
+    if (!sure) { b.classList.add('mine'); return send(); }
+    $$(sel).forEach(x => x.classList.toggle('sel', x === b));
+    sure.hidden = false; sure.querySelector('[data-sure-l]').textContent = letter(o);
+    sure.querySelector('[data-sure-no]').onclick = () => { sure.hidden = true; $$(sel).forEach(x => x.classList.remove('sel')); };
+    sure.querySelector('[data-sure-yes]').onclick = () => { sure.hidden = true; b.classList.add('mine', 'locking'); send(); };
+    sure.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
   finalMount = FinalStage.mount({
     el: $('#fStage'), interval: 1200,
     fetch: () => call('GET', '/api/occupant/final'),
@@ -386,27 +396,20 @@ async function renderFinal() {
     after: (st, changed) => {
       // Strict mode while this finalist is answering (board question open for them, or a self-paced round running)
       const m = st.me || {};
-      const answering = st.status === 'live' && (m.canAnswer || (m.self && !m.self.done && st.run && st.run.phase === 'running'));
+      const answering = st.status === 'live' && (m.canAnswer || (m.self && !m.self.done && st.run && st.run.phase === 'running' && (!m.self.speed || m.self.turn === 'playing')));
       document.body.classList.toggle('final-live', st.status === 'live' && !!m.playing);
       document.body.dataset.finalAnswering = answering ? '1' : '';
       if (!changed) return;
       $('#fTitle').textContent = st.title;
       const [cls, label] = FINAL_STATE[st.status] || FINAL_STATE.setup;
       $('#fSub').innerHTML = `<span class="badge ${cls}">${label}</span> Angola Hall vs Mozambique Hall`;
-      $('#fMine').innerHTML = st.status === 'setup' ? `<div class="final-q ${st.qualified ? 'yes' : 'wait'}" style="margin-bottom:14px">${st.qualified ? '<b>You are a finalist!</b> Keep this page open on the day. In the Normal round you pick a number from the board when it is your turn; in the Team round your hall picks and everyone locks in an answer; the Speed round runs on your phone. The top 2 of each hall then play the final stage. <b>Do not leave this page</b> while answering: that question is forfeited.' : 'Only the finalists answer. Everyone can follow the Final live here.'}</div>`
+      $('#fMine').innerHTML = st.status === 'setup' ? `<div class="final-q ${st.qualified ? 'yes' : 'wait'}" style="margin-bottom:14px">${st.qualified ? '<b>You are a finalist!</b> Keep this page open on the day. In the Normal round you pick a number from the board when it is your turn; in the Team round your hall takes turns and each turn goes to the next member, so you get your own question; in the Speed round you play alone when your turn comes (Angola and Mozambique alternate). Scores stay secret until the final reveal. The top 2 of each hall then play the final stage. <b>Do not leave this page</b> while answering: that question is forfeited.' : 'Only the finalists answer. Everyone can follow the Final live here.'}</div>`
         : st.status === 'live' && st.qualified && m.player && !m.out ? '<div class="final-q yes" style="margin-bottom:14px">Stay on this page. Leaving it while you are answering forfeits that question. Copying is disabled.</div>' : '';
       $$('[data-pick]').forEach(b => b.onclick = () => post('/api/occupant/final/pick', { n: +b.dataset.pick }, `You picked number ${b.dataset.pick}.`));
-      $$('[data-opt]').forEach(b => b.onclick = () => { b.classList.add('mine'); post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.opt }, `Answer ${letter(+b.dataset.opt)} locked in.`); });
-      $$('[data-sopt]').forEach(b => b.onclick = () => {
-        const sure = b.closest('.fs-q') && b.closest('.fs-q').querySelector('.fs-sure');
-        if (!sure) { b.classList.add('mine'); return post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.sopt }); }
-        // Final stage: tap to choose, then confirm. The clock keeps running.
-        $$('[data-sopt]').forEach(x => x.classList.toggle('sel', x === b));
-        sure.hidden = false; sure.querySelector('[data-sure-l]').textContent = letter(+b.dataset.sopt);
-        sure.querySelector('[data-sure-no]').onclick = () => { sure.hidden = true; $$('[data-sopt]').forEach(x => x.classList.remove('sel')); };
-        sure.querySelector('[data-sure-yes]').onclick = () => { sure.hidden = true; b.classList.add('mine', 'locking'); post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.sopt }); };
-        sure.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      });
+      // Normal and Team rounds: tap to choose, then confirm "Yes, lock it in"
+      $$('[data-opt]').forEach(b => b.onclick = () => askSure(b, '[data-opt]', () => post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.opt }, `Answer ${letter(+b.dataset.opt)} locked in.`), +b.dataset.opt));
+      // Speed round: one tap answers and moves on. Final stage: tap, then confirm.
+      $$('[data-sopt]').forEach(b => b.onclick = () => askSure(b, '[data-sopt]', () => post('/api/occupant/final/answer', { questionId: b.dataset.q, option: +b.dataset.sopt }), +b.dataset.sopt));
       $$('[data-skip]').forEach(b => b.onclick = () => post('/api/occupant/final/skip', { questionId: b.dataset.skip }));
       if (!celebrated && st.status === 'ended' && st.champion === me.hall && window.Certificates) { celebrated = true; setTimeout(() => Certificates.celebrate(), 500); }
     },
