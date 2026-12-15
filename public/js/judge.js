@@ -49,6 +49,7 @@ function renderPanel() {
   $('#lo').onclick = () => logout();
   app.innerHTML = `<div class="container fs-page" style="padding:22px 0 60px">
     <div class="spread" style="margin-bottom:10px"><div><h1 style="margin:0" id="jTitle">The Final</h1><div class="muted small">Judges' view: you see every answer live and the correct answer before it is revealed.</div></div></div>
+    <div id="jPick" style="margin-bottom:16px"></div>
     <div class="judge-grid">
       <div id="jStage"><div class="loading"><span class="spinner"></span></div></div>
       <div class="judge-side">
@@ -73,6 +74,7 @@ function renderPanel() {
     catch (e) { toast(e.message, 'error', 6000); }
     acting = false; mount && mount.refresh();
   };
+  Quizmaster.picker($('#jPick'), { base: '/api/judge/final', call });
   mount = FinalStage.mount({
     el: $('#jStage'), interval: 1500,
     fetch: () => call('GET', '/api/judge/final'),

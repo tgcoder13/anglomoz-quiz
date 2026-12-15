@@ -1,6 +1,6 @@
 /* "What's new" tutorial: a popup that walks through each new feature one slide at a time. */
 (function () {
-  const VERSION = '2.8', OCC_VERSION = '2.4'; // occupants have nothing new in 2.5, so their tour is not shown again
+  const VERSION = '2.9', OCC_VERSION = '2.4'; // occupants have nothing new in 2.5, so their tour is not shown again
   const phone = (title, rows) => `<div class="t-phone"><div class="t-phone-h">${title}</div>${rows.map(r => `<div class="t-row">${r}</div>`).join('')}</div>`;
   const cells = picked => `<div class="t-board">${Array.from({ length: 15 }, (_, i) => `<span class="${picked[i + 1] || ''}">${i + 1}</span>`).join('')}</div>`;
   const art = {
@@ -33,14 +33,9 @@
       { art: art.done, title: "You're all set!", text: 'Watch this again any time from <b>Profile &rarr; What\u2019s new</b>.' },
     ],
     admin: [
-      { art: art.welcome, title: 'AngloMoz 2.8 for admins', text: 'Three changes to the Final rounds, plus a reminder of who runs the day. Tap <b>Next</b>.' },
-      { art: art.speed, title: 'Speed round: one player at a time', text: 'The finalists now play the speed round <b>one after another</b>, alternating halls: Angola 1, Mozambique 1, Angola 2, and so on. The next player starts automatically (after a 6-second "Get ready") only when the current one has finished. Spare pool questions are used so players get different questions.' },
-      { art: art.team, title: 'Team round: everyone gets a question', text: 'The halls still take turns, but each turn goes to the <b>next member</b> of that hall, who picks a number and answers alone. The points go to that finalist\u2019s own score. If there are fewer turns than finalists, the turns are raised so nobody is left out.' },
-      { art: art.knockout, title: 'Scores stay secret', text: 'Students, finalists, the home page and the big screen see <b>no scores at all</b> until the judges reveal the places. Judges and admins still see everything live.' },
-      { art: art.reveal, title: 'Are you sure?', text: 'In the Normal and Team rounds (as in the final stage) a finalist taps an answer and then confirms <b>Yes, lock it in</b>. The speed round stays one tap per answer.' },
-      { art: art.board, title: 'Timing (from 2.7)', text: 'Questions are <b>45 seconds</b> by default. In the Normal and Team rounds the question appears when a judge presses Start timer, with <b>5 seconds to read</b> before the countdown. The final stage pulses red in the last 10 seconds.' },
-      { art: art.judges, title: 'The judges still run the day', text: 'Any judge presses the buttons on the judges\u2019 page. The exco nominate, press Ready, watch on <b>Final &rarr; Live</b> and confirm the result. Twingod is the backup. Every screen updates by itself.' },
-      { art: art.done, title: "That's everything!", text: 'Replay this tour any time from <b>What\u2019s new</b> in the sidebar.' },
+      { art: art.welcome, title: 'AngloMoz 2.9: Final day', text: 'A simple way to run the Final: the judges pick questions and show them on every screen. <b>No timer, no scoring</b>, and the finalists do not need their phones.' },
+      { art: art.control, title: 'Show a question', text: 'Judges: the <b>Show a question</b> box is at the top of the judges\u2019 page (super admins: <b>Final &rarr; Live</b>). Search or page through every question (Final questions, question bank, past quizzes) and press <b>Show</b>. Then press <b>Reveal the answer</b>, show the next one, or <b>Clear the screen</b>.' },
+      { art: art.done, title: "That's everything!", text: 'Open <b>/final</b> on the projector. It follows the judges by itself.' },
     ],
   };
 

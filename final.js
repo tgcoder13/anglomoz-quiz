@@ -97,7 +97,7 @@ function mountFinal(ctx) {
     const D = getDb(); if (!D || !D.final) return '';
     const f = D.final, L = f.log[f.log.length - 1];
     return JSON.stringify([f.status, f.run && f.run.seq, f.run && f.run.phase, f.log.length, L && L.at, f.adjustments.length, f.ready, f.nominees, f.title, f.settings, f.pool.length,
-      f.announcedAt, f.confirm, !!D.finalTest, D.judges.map(j => j.id + (j.loggedInAt ? '+' : ''))]);
+      f.announcedAt, f.confirm, f.display, (f.shown || []).length, !!D.finalTest, D.judges.map(j => j.id + (j.loggedInAt ? '+' : ''))]);
   }
   function pushNow() {
     sigTimer = null;
@@ -375,7 +375,7 @@ function mountFinal(ctx) {
     const out = {
       version: 4, title: f.title, status: f.status, serverNow: now, test: !!db().finalTest, gapMs: FINAL_GAP_MS,
       confirm: Object.fromEntries(HALLS.map(h => [h, f.confirm && f.confirm[h] ? { by: f.confirm[h].by, at: f.confirm[h].at } : null])), official: f.status === 'ended' && HALLS.every(h => f.confirm && f.confirm[h]),
-      approvalsNeeded: approvalsNeeded(), judgesNeeded: JUDGES_NEEDED, keepPerHall: KEEP_PER_HALL,
+      approvalsNeeded: approvalsNeeded(), judgesNeeded: JUDGES_NEEDED, keepPerHall: KEEP_PER_HALL, display: displayOut(priv),
       judges: db().judges.map(j => ({ id: priv ? j.id : undefined, name: j.name })),
       plan: enabledKeys().map(k => planItem(k, f.settings.rounds[k])),
     };
@@ -778,6 +778,64 @@ function mountFinal(ctx) {
     }
     res.json({ ok: true, forfeited: false });
   });
+
+  /* ===================== QUESTION DISPLAY (v2.9) =====================
+     The simple way to run the day: a judge (or a super admin) picks any question from the Final pool, the question bank
+     or past quizzes, and it shows on every screen at once. No timer, no scoring, no finalist phones needed.
+     The judges can reveal the answer, then show the next question or clear the screen. */
+  function displayList() {
+    const D = db(), f = F(), out = [], seen = new Set();
+    const add = (key, src, srcName, q, subject) => {
+      const k = normQ(q.text); if (!k || seen.has(k) || !Array.isArray(q.options) || q.options.length < 2) return; seen.add(k);
+      out.push({ key, src, srcName, text: q.text, options: q.options, answer: q.answer, explanation: q.explanation || '', subject: subject || '' });
+    };
+    for (const q of f.pool || []) add('p:' + q.id, 'final', q.source === 'generated' ? 'Final (generated)' : 'Final (uploaded)', q, q.subject);
+    for (const b of D.bank || []) add('b:' + b.id, 'bank', 'Question bank', b, (b.tags || []).slice(0, 2).join(', '));
+    for (const qz of D.quizzes || []) for (const x of qz.questions || []) add(`q:${qz.id}:${x.id}`, 'quiz', 'Quiz: ' + qz.title, x, '');
+    return out;
+  }
+  function displayOut(priv) {
+    const d = F().display; if (!d || !d.on) return null;
+    return { on: true, n: d.n, text: d.text, options: d.options, subject: d.subject, revealed: !!d.revealed, at: d.at, by: priv ? d.by : undefined,
+      answer: d.revealed || priv ? d.answer : null, explanation: d.revealed ? d.explanation : '' };
+  }
+  function displayQuestions(req, res) {
+    res.set('Cache-Control', 'no-store');
+    const f = F(), shown = new Set(f.shown || []), all = displayList();
+    const qs = String(req.query.q || '').toLowerCase().trim(), src = String(req.query.src || ''), subj = String(req.query.subject || ''), hide = req.query.unused === '1';
+    const list = all.filter(x => (!src || x.src === src) && (!subj || x.subject === subj) && (!hide || !shown.has(x.key)) && (!qs || (x.text + ' ' + x.options.join(' ')).toLowerCase().includes(qs)));
+    const per = Math.max(5, Math.min(50, parseInt(req.query.per, 10) || 10)), pages = Math.max(1, Math.ceil(list.length / per));
+    const page = Math.max(1, Math.min(pages, parseInt(req.query.page, 10) || 1));
+    const counts = { final: 0, bank: 0, quiz: 0 }; all.forEach(x => counts[x.src]++);
+    res.json({ total: list.length, all: all.length, page, pages, per, counts, shownCount: shown.size,
+      subjects: [...new Set(all.map(x => x.subject).filter(Boolean))].sort(),
+      items: list.slice((page - 1) * per, page * per).map((x, i) => ({ ...x, no: (page - 1) * per + i + 1, shown: shown.has(x.key) })),
+      display: displayOut(true) });
+  }
+  function displayAction(byName, b) {
+    const f = F(), a = String(b.action || '');
+    if (a === 'show') {
+      const q = displayList().find(x => x.key === String(b.key || '')); if (!q) fail('That question was not found. Refresh the list.', 404);
+      f.shown = f.shown || []; if (!f.shown.includes(q.key)) f.shown.push(q.key);
+      f.display = { on: true, key: q.key, n: f.shown.indexOf(q.key) + 1, text: q.text, options: q.options.slice(), answer: q.answer, explanation: q.explanation, subject: q.subject, revealed: false, by: byName, at: new Date().toISOString() };
+      log(byName, `showed question ${f.display.n} on every screen: "${q.text.slice(0, 80)}"`);
+    } else if (a === 'reveal' || a === 'hideAnswer') {
+      if (!f.display || !f.display.on) fail('No question is on the screen.');
+      f.display.revealed = a === 'reveal'; log(byName, a === 'reveal' ? `revealed the answer to question ${f.display.n}.` : `hid the answer to question ${f.display.n}.`);
+    } else if (a === 'clear') {
+      f.display = { on: false }; log(byName, 'cleared the question from the screens.');
+    } else if (a === 'resetShown') {
+      f.shown = []; if (f.display) f.display.on = false; log(byName, 'reset the list of shown questions.');
+    } else fail('Unknown action.', 400);
+  }
+  const displayRoute = who => (req, res) => {
+    try { displayAction(who(req), req.body || {}); } catch (e) { return res.status(e.code || 500).json({ error: e.message }); }
+    saveDb(); res.json({ ok: true, display: displayOut(true) });
+  };
+  app.get('/api/judge/final/questions', auth('judge'), displayQuestions);
+  app.post('/api/judge/final/display', auth('judge'), displayRoute(req => 'Judge ' + req.judge.name));
+  app.get('/api/admin/final/questions', auth('admin'), superOnly, displayQuestions);
+  app.post('/api/admin/final/display', auth('admin'), superOnly, displayRoute(req => req.admin.username));
 
   /* ---- judges ---- */
   const publicJudge = j => ({ id: j.id, name: j.name, username: j.username, createdAt: j.createdAt, test: !!j.test });

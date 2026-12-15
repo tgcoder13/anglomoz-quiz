@@ -398,8 +398,21 @@
   }
 
   // The full stage. opts: { priv, onAnswer, big, compact }
+  // v2.9: a question picked by the judges, shown on every screen. No timer, no scores.
+  function displayView(st, opts) {
+    const d = st.display, rev = d.revealed;
+    const opt = (o, i) => `<button class="fs-opt ${d.answer === i ? (rev ? 'right' : opts.priv ? 'key' : '') : ''}" disabled><span class="l">${letter(i)}</span><span class="t">${esc(o)}</span></button>`;
+    return `<div class="fs-stage card fs-display ${opts.big ? 'big' : ''}">
+      <div class="fs-dhead"><span class="fs-phase ${rev ? 'reveal' : 'open'}">Question ${d.n}</span>${d.subject ? `<span class="dim">${esc(d.subject)}</span>` : ''}${rev ? '<span class="fs-phase reveal">Answer</span>' : ''}</div>
+      <div class="fs-dtext">${esc(d.text)}</div>
+      <div class="fs-opts">${d.options.map(opt).join('')}</div>
+      ${rev && d.explanation ? `<div class="fs-expl">${esc(d.explanation)}</div>` : ''}
+      ${opts.priv && !rev && d.answer !== null && d.answer !== undefined ? `<div class="dim small" style="margin-top:12px">Correct answer: <b class="gold">${letter(d.answer)}</b> (only judges and admins see this until it is revealed)</div>` : ''}
+    </div>`;
+  }
   function html(st, opts = {}) {
     const tb = st.test ? '<div class="fs-testbar">TEST RUN: test accounts only. This is not the real Final, and nothing in it counts.</div>' : '';
+    if (st.display && st.display.on) return tb + displayView(st, opts);
     return tb + htmlInner(st, opts);
   }
   function htmlInner(st, opts) {

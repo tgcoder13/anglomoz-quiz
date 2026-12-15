@@ -108,5 +108,70 @@
       post('/api/admin/final/reset', {}, 'The Final was reset.');
     };
   }
-  window.Quizmaster = { html, bind };
+  /* v2.9: the question picker. Judges (and super admins) browse every available question page by page and
+     show one on all screens. No timer, no scoring. base = '/api/judge/final' or '/api/admin/final'. */
+  function picker(el, { base, call }) {
+    const S = { page: 1, q: '', src: '', subject: '', unused: false };
+    let busy = false, subjectsDone = false, timer = null;
+    el.innerHTML = `<div class="card qp-card">
+      <div class="spread" style="align-items:flex-start"><div><h3 style="margin:0">Show a question</h3><div class="muted small">Pick any question and it appears on the big screen and every phone at once. No timer and no scoring.</div></div>
+        <a class="btn ghost sm" href="/#/final" target="_blank" rel="noopener">Open the big screen</a></div>
+      <div id="qpNow" class="qp-now"></div>
+      <div class="qp-filters">
+        <input id="qpQ" type="search" placeholder="Search the questions">
+        <select id="qpSrc"><option value="">All sources</option><option value="final">Final questions</option><option value="bank">Question bank</option><option value="quiz">Past quizzes</option></select>
+        <select id="qpSub"><option value="">All subjects</option></select>
+        <label class="qp-chk"><input type="checkbox" id="qpUnused"> Hide questions already shown</label>
+      </div>
+      <div id="qpList"><div class="loading"><span class="spinner"></span></div></div>
+      <div id="qpPager" class="qp-pager"></div></div>`;
+    const $q = sel => el.querySelector(sel);
+    const optsLine = x => x.options.map((o, i) => `<span class="${i === x.answer ? 'qp-right' : ''}">${'ABCDEF'[i]}. ${esc(o)}</span>`).join('');
+    async function act(action, key) {
+      if (busy) return; busy = true;
+      try { await call('POST', base + '/display', { action, key }); } catch (e) { toast(e.message, 'error', 5000); }
+      busy = false; load();
+    }
+    function drawNow(d) {
+      $q('#qpNow').innerHTML = d ? `<div class="qp-live"><div class="spread"><b class="gold">ON THE SCREEN NOW &middot; Question ${d.n}</b><span class="dim small">${d.by ? 'by ' + esc(d.by) : ''}</span></div>
+          <div class="qp-text big">${esc(d.text)}</div><div class="qp-opts">${optsLine(d)}</div>
+          <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">${d.revealed ? '<button class="btn" data-qa="hideAnswer">Hide the answer</button>' : '<button class="btn primary" data-qa="reveal">Reveal the answer</button>'}<button class="btn ghost" data-qa="clear">Clear the screen</button></div></div>`
+        : '<div class="qp-live idle">The screen is clear. Choose a question below and press <b>Show</b>.</div>';
+      el.querySelectorAll('[data-qa]').forEach(b => b.onclick = () => act(b.dataset.qa));
+    }
+    async function load() {
+      if (!el.isConnected) return stop();
+      const qs = new URLSearchParams({ page: S.page, q: S.q, src: S.src, subject: S.subject, unused: S.unused ? '1' : '' });
+      let r; try { r = await call('GET', `${base}/questions?${qs}`); } catch (e) { $q('#qpList').innerHTML = `<div class="error-box">${esc(e.message)}</div>`; return; }
+      S.page = r.page;
+      if (!subjectsDone && r.subjects.length) { subjectsDone = true; $q('#qpSub').innerHTML = '<option value="">All subjects</option>' + r.subjects.map(x => `<option>${esc(x)}</option>`).join(''); }
+      $q('#qpSrc').options[1].textContent = `Final questions (${r.counts.final})`; $q('#qpSrc').options[2].textContent = `Question bank (${r.counts.bank})`; $q('#qpSrc').options[3].textContent = `Past quizzes (${r.counts.quiz})`;
+      drawNow(r.display);
+      const cur = r.display ? r.display.text : null;
+      $q('#qpList').innerHTML = r.items.length ? r.items.map(x => `<div class="qp-item ${x.shown ? 'shown' : ''} ${cur === x.text ? 'live' : ''}">
+          <div class="qp-no">${x.no}</div>
+          <div class="qp-body"><div class="qp-text">${esc(x.text)}</div><div class="qp-opts">${optsLine(x)}</div>
+            <div class="dim small">${esc(x.srcName)}${x.subject ? ' &middot; ' + esc(x.subject) : ''}${x.shown ? ' &middot; <b>Shown already</b>' : ''}</div></div>
+          <button class="btn ${cur === x.text ? 'ghost' : 'primary'} sm" data-show="${esc(x.key)}">${cur === x.text ? 'On screen' : 'Show'}</button></div>`).join('')
+        : '<div class="muted" style="padding:14px 0">No questions match. Clear the search or change the filters.</div>';
+      el.querySelectorAll('[data-show]').forEach(b => b.onclick = () => act('show', b.dataset.show));
+      $q('#qpPager').innerHTML = `<button class="btn sm" data-pg="${r.page - 1}" ${r.page <= 1 ? 'disabled' : ''}>&larr; Previous</button>
+        <span class="small">Page <select id="qpPage">${Array.from({ length: r.pages }, (_, i) => `<option value="${i + 1}" ${i + 1 === r.page ? 'selected' : ''}>${i + 1}</option>`).join('')}</select> of ${r.pages} &middot; ${r.total} question${r.total === 1 ? '' : 's'} &middot; ${r.shownCount} shown</span>
+        <button class="btn sm" data-pg="${r.page + 1}" ${r.page >= r.pages ? 'disabled' : ''}>Next &rarr;</button>
+        ${r.shownCount ? '<button class="btn ghost sm" id="qpReset">Mark all as not shown</button>' : ''}`;
+      el.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { S.page = +b.dataset.pg; load(); });
+      $q('#qpPage').onchange = e => { S.page = +e.target.value; load(); };
+      if ($q('#qpReset')) $q('#qpReset').onclick = async () => { if (await confirmBox('Mark all as not shown?', 'The "Shown already" marks are cleared and numbering starts again from 1. The screen is cleared.', { okText: 'Reset' })) act('resetShown'); };
+    }
+    $q('#qpQ').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { S.q = e.target.value.trim(); S.page = 1; load(); }, 300); };
+    $q('#qpSrc').onchange = e => { S.src = e.target.value; S.page = 1; load(); };
+    $q('#qpSub').onchange = e => { S.subject = e.target.value; S.page = 1; load(); };
+    $q('#qpUnused').onchange = e => { S.unused = e.target.checked; S.page = 1; load(); };
+    // Another judge pressed something: follow it straight away
+    const unsub = FinalStage.subscribe(() => { if (!busy) load(); });
+    function stop() { unsub(); clearTimeout(timer); }
+    load();
+    return { stop, refresh: load };
+  }
+  window.Quizmaster = { html, bind, picker };
 })();

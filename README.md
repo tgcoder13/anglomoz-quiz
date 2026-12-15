@@ -14,6 +14,13 @@ A quiz competition website with two portals:
 The site is a single page. Moving between Home, Occupant and Admin never reloads the page,
 so it works inside embedded previews and on slow hostel networks.
 
+## What's new in version 2.9: judges show questions (no timer, no scoring)
+- **Show a question**: on `/judge` (and Final → Live for super admins) a paginated picker lists every available question:
+  the Final pool, the question bank and past quiz questions (duplicates removed), with search, source and subject filters and "Hide questions already shown".
+  **Show** puts the question on every screen at once (`POST /api/judge/final/display {action:'show'|'reveal'|'hideAnswer'|'clear'|'resetShown', key}`,
+  `GET /api/judge/final/questions`; admin versions are super only). No timer, no scoring, no finalist phones. The answer stays hidden until a judge presses **Reveal the answer**.
+- To give a hall admin super admin rights: Twingod → Settings → Admins → change the scope to **All halls** (no update needed).
+
 ## What's new in version 2.8: speed round one at a time, individual team round, secret scores
 - **Speed round, one player at a time.** Order: Angola 1, Mozambique 1, Angola 2, Mozambique 2, ... Each player gets the full time
   (default 1:30). The next player starts automatically after a 6-second "Get ready", and only after the current one finishes (time up or

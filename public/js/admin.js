@@ -1270,7 +1270,8 @@ async function renderFinalAdmin(tab) {
 /* ---- The Final control screen: judges run the quiz; super admin = backup buttons; hall admins = Ready + confirm the result ---- */
 function finalControlTab(f0) {
   const box = $('#finTab');
-  box.innerHTML = `<div id="qmPanel"></div><div id="qmStage" style="margin-top:14px"><div class="loading"><span class="spinner"></span></div></div><div id="qmLog"></div>`;
+  box.innerHTML = `${isSuper() ? '<div id="qmPick" style="margin-bottom:16px"></div>' : ''}<div id="qmPanel"></div><div id="qmStage" style="margin-top:14px"><div class="loading"><span class="spinner"></span></div></div><div id="qmLog"></div>`;
+  if (isSuper()) Quizmaster.picker($('#qmPick'), { base: '/api/admin/final', call });
   const who = { role: isSuper() ? 'super' : 'hall', hall: HALLS_LIST.includes(admin.hall) ? admin.hall : null };
   let seq = null, acting = false;
   const act = async (action, extra = {}) => {

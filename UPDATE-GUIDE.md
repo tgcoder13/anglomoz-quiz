@@ -63,6 +63,14 @@ Your cron-job.org pinger does not need any change: `/healthz` is the same.
 
 ---
 
+## What changes in version 2.9: Final day, judges show the questions
+1. Upload the files to GitHub, wait for Render to finish, then press Ctrl + F5 on the judges' laptops and the projector.
+2. Judges log in at **/judge**. At the top: **Show a question**. Search or page through the questions, press **Show**, then **Reveal the answer**, then show the next one.
+3. Projector: open **/final**. It shows only the question (big), with no timer and no scores, and follows the judges by itself.
+4. Mozambique admin as super admin: Twingod → **Settings → Admins** → change MOZ/20/27/002 to **All halls**.
+
+---
+
 ## What changes in version 2.8: the speed and team rounds
 
 - **Speed round:** finalists now play **one at a time**, alternating halls (Angola 1, Mozambique 1, Angola 2, ...).
